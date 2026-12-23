@@ -7,7 +7,10 @@ on:
 
 jobs:
   build-ios-ipa:
-    runs-on: macos-15
+    runs-on: macos-latest
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
