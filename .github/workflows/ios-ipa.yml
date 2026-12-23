@@ -1,0 +1,58 @@
+name: NovaLink iOS IPA Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build and Package IPA
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          set -euo pipefail
+          if [ -f "ios/project.yml" ]; then
+            cd ios
+          fi
+          xcodebuild -version
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate --spec project.yml
+          xcodebuild \
+            -project NovaLink.xcodeproj \
+            -scheme NovaLink \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/NovaLink.app"
+          test -d "$APP_PATH"
+          rm -rf build/Payload build/NovaLink-iOS-v2.1.259a.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          (cd build && zip -qry NovaLink-iOS-v2.1.259a.ipa Payload)
+          ls -lh build/NovaLink-iOS-v2.1.259a.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NovaLink-iOS-v2.1.259a-IPA
+          path: "**/build/NovaLink-iOS-v2.1.259a.ipa"
+          retention-days: 30
