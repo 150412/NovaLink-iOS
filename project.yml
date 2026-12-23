@@ -1,0 +1,42 @@
+name: NovaLink
+options:
+  bundleIdPrefix: com.moonshinelink
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "2.1.259a"
+    CURRENT_PROJECT_VERSION: "40"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    ENABLE_BITCODE: NO
+
+targets:
+  NovaLink:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: NovaLink
+        excludes:
+          - "**/*.md"
+          - "Info.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.moonshinelink.ios
+        PRODUCT_NAME: NovaLink
+        INFOPLIST_FILE: NovaLink/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+    frameworks:
+      - sdk: AVFoundation.framework
+      - sdk: CoreMedia.framework
+      - sdk: VideoToolbox.framework
+      - sdk: CryptoKit.framework
+      - sdk: UniformTypeIdentifiers.framework
