@@ -43,14 +43,13 @@ public struct StreamSessionView: View {
     @State private var panelPage: Int = 0 // 0:Main 1:Display 2:Security 3:Peripherals 4:More 5:Shortcuts 6:Trackpad
     @State private var dockCollapsed: Bool = false
     @State private var orbDimmed: Bool = false
-    @State private var orbOffset: CGSize = .zero
-    @State private var orbDragStart: CGSize = .zero
     @State private var autoHideWork: DispatchWorkItem? = nil
 
     // Security / Privacy / Audio / Mouse Pad / Keyboard
     @State private var privacyBlackScreen: Bool = false
     @State private var keyboardTriggerCount: Int = 0
     @State private var mousePadOffset: CGSize = .zero
+    @State private var mousePadDragStart: CGSize = .zero
     @State private var rightClickModeOverride: Bool = false
     @State private var magnifierState: (active: Bool, nx: CGFloat, ny: CGFloat) = (false, 0.5, 0.5)
 
@@ -240,74 +239,44 @@ public struct StreamSessionView: View {
                     .transition(.move(edge: .trailing))
                 }
 
-                // 8. Mini Floating Orb / Edge Handle + Backdrop + 7-Page Obsidian Titanium Panel + 58pt Right Dock
-                if !editMode {
-                    if panelOpen {
-                        Color.black.opacity(0.28)
-                            .ignoresSafeArea()
-                            .onTapGesture { closePanel() }
-
-                        HStack(spacing: 0) {
-                            Spacer()
-                            controlPanelContainer
-                                .frame(width: min(316, geo.size.width - 66))
-                                .padding(.vertical, 6)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
-                            rightQuickDockRail
-                                .frame(width: 58)
-                                .ignoresSafeArea(edges: .vertical)
-                        }
-                    } else if dockCollapsed {
-                        HStack {
-                            Spacer()
-                            Button {
-                                dockCollapsed = false
-                                openPanel(page: 0)
-                            } label: {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(LinearGradient(colors: [NovaTheme.accentDark.opacity(0.82), NovaTheme.cyan.opacity(0.82)], startPoint: .top, endPoint: .bottom))
-                                    .frame(width: 6, height: 54)
-                                    .padding(.vertical, 12)
-                                    .padding(.leading, 12)
-                            }
-                        }
-                    } else {
-                        // Draggable 40x40pt Mini Floating Orb (snaps to left/right edge!)
-                        HStack {
-                            Spacer()
-                            Circle()
-                                .fill(LinearGradient(colors: [Color(red: 0.106, green: 0.180, blue: 0.322).opacity(0.85), Color(red: 0.043, green: 0.078, blue: 0.157).opacity(0.87)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .overlay(Circle().stroke(NovaTheme.sky.opacity(0.60), lineWidth: 1.4))
-                                .overlay(Image(systemName: "slider.horizontal.3").font(.system(size: 16, weight: .bold)).foregroundColor(.white))
-                                .frame(width: 40, height: 40)
-                                .opacity(orbDimmed ? 0.38 : 1.0)
-                                .padding(.trailing, 10)
-                                .offset(orbOffset)
-                                .gesture(
-                                    DragGesture(minimumDistance: 0)
-                                        .onChanged { val in
-                                            orbDimmed = false
-                                            if hypot(val.translation.width, val.translation.height) > 7 {
-                                                let clampedY = max(-geo.size.height * 0.44, min(geo.size.height * 0.44, orbDragStart.height + val.translation.height))
-                                                orbOffset = CGSize(width: orbDragStart.width + val.translation.width, height: clampedY)
-                                            }
-                                        }
-                                        .onEnded { val in
-                                            if hypot(val.translation.width, val.translation.height) <= 7 {
-                                                openPanel(page: 0)
-                                            } else {
-                                                let centerX = geo.size.width - 30 + orbOffset.width
-                                                let targetX: CGFloat = centerX < geo.size.width * 0.5 ? -(geo.size.width - 60) : 0
-                                                withAnimation(.easeOut(duration: 0.18)) {
-                                                    orbOffset.width = targetX
-                                                }
-                                                orbDragStart = CGSize(width: targetX, height: orbOffset.height)
-                                                scheduleOrbAutoHide()
-                                            }
-                                        }
-                                )
-                        }
+                // 8. Pure UIKit Physical-Edge Floating Orb / Handle (kept mounted to preserve docked edge & Y position!)
+                FloatingMenuOrbRepresentable(
+                    hidden: editMode || panelOpen,
+                    collapsed: dockCollapsed,
+                    dimmed: orbDimmed,
+                    hapticEnabled: store.hapticEnabled,
+                    onTap: {
+                        dockCollapsed = false
+                        openPanel(page: 0)
+                    },
+                    onDragStarted: {
+                        autoHideWork?.cancel()
+                        orbDimmed = false
+                    },
+                    onDragEnded: {
+                        scheduleOrbAutoHide()
                     }
+                )
+                .ignoresSafeArea()
+                .zIndex(45)
+
+                if !editMode && panelOpen {
+                    Color.black.opacity(0.28)
+                        .ignoresSafeArea()
+                        .onTapGesture { closePanel() }
+                        .zIndex(55)
+
+                    HStack(spacing: 0) {
+                        Spacer()
+                        controlPanelContainer
+                            .frame(width: min(316, max(240, UIScreen.main.bounds.width - 70)))
+                            .padding(.vertical, 6)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                        rightQuickDockRail
+                            .frame(width: 62)
+                    }
+                    .ignoresSafeArea()
+                    .zIndex(60)
                 }
 
                 // 9. Connecting / Error Overlay
@@ -352,8 +321,10 @@ public struct StreamSessionView: View {
                             .padding(.bottom, 22)
                     }
                     .allowsHitTesting(false)
+                    .zIndex(80)
                 }
             }
+            .coordinateSpace(name: "streamRoot")
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
@@ -1110,30 +1081,29 @@ public struct StreamSessionView: View {
             Capsule()
                 .fill(Color.gray.opacity(0.55))
                 .frame(width: 4, height: 22)
-                .padding(.horizontal, 4)
-                .gesture(DragGesture().onChanged { val in
-                    mousePadOffset = CGSize(width: mousePadOffset.width + val.translation.width * 0.35, height: mousePadOffset.height + val.translation.height * 0.35)
-                })
-            holdMouseBtn("左键", button: 1)
-            holdMouseBtn("中键", button: 2)
-            holdMouseBtn("右键", button: 3)
+                .padding(.horizontal, 6)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(coordinateSpace: .named("streamRoot"))
+                        .onChanged { val in
+                            mousePadOffset = CGSize(
+                                width: mousePadDragStart.width + val.translation.width,
+                                height: mousePadDragStart.height + val.translation.height
+                            )
+                        }
+                        .onEnded { _ in
+                            mousePadDragStart = mousePadOffset
+                        }
+                )
+            HoldMouseButtonPill(title: "左键", button: 1, client: client)
+            HoldMouseButtonPill(title: "中键", button: 2, client: client)
+            HoldMouseButtonPill(title: "右键", button: 3, client: client)
             Button("滚轮↑") { client.sendMouseScroll(dy: 120) }.buttonStyle(.bordered).controlSize(.mini).tint(.white)
             Button("滚轮↓") { client.sendMouseScroll(dy: -120) }.buttonStyle(.bordered).controlSize(.mini).tint(.white)
         }
         .padding(6)
         .background(RoundedRectangle(cornerRadius: 14).fill(Color(red: 0.086, green: 0.110, blue: 0.153).opacity(0.84)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.20), lineWidth: 1)))
-    }
-
-    private func holdMouseBtn(_ title: String, button: UInt8) -> some View {
-        Text(title)
-            .font(.caption2.bold()).foregroundColor(.white)
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.14)))
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in client.sendMouseButton(down: true, button: button) }
-                    .onEnded { _ in client.sendMouseButton(down: false, button: button) }
-            )
+        .zIndex(35)
     }
 
     // MARK: - Small UI Helpers
@@ -1530,6 +1500,306 @@ private struct LeftRoundedRect: Shape {
             cornerRadii: CGSize(width: radius, height: radius)
         )
         return Path(bp.cgPath)
+    }
+}
+
+private struct HoldMouseButtonPill: View {
+    let title: String
+    let button: UInt8
+    let client: NativeStreamClient
+    @State private var isDown = false
+
+    var body: some View {
+        Text(title)
+            .font(.caption2.bold())
+            .foregroundColor(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).fill(isDown ? NovaTheme.accent : Color.white.opacity(0.14)))
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if !isDown {
+                            isDown = true
+                            client.sendMouseButton(down: true, button: button)
+                        }
+                    }
+                    .onEnded { _ in
+                        if isDown {
+                            isDown = false
+                            client.sendMouseButton(down: false, button: button)
+                        }
+                    }
+            )
+    }
+}
+
+// MARK: - Pure UIKit Physical-Edge Draggable Floating Menu Orb & Edge Capsule Handle
+// Guarantees 100% reliable tapping above UIKit video/virtual-controls layers and true 0pt physical-edge snapping!
+
+private struct FloatingMenuOrbRepresentable: UIViewRepresentable {
+    let hidden: Bool
+    let collapsed: Bool
+    let dimmed: Bool
+    let hapticEnabled: Bool
+    let onTap: () -> Void
+    let onDragStarted: () -> Void
+    let onDragEnded: () -> Void
+
+    func makeUIView(context: Context) -> FloatingMenuOrbOverlayView {
+        let v = FloatingMenuOrbOverlayView()
+        updateUIView(v, context: context)
+        return v
+    }
+
+    func updateUIView(_ uiView: FloatingMenuOrbOverlayView, context: Context) {
+        uiView.isHidden = hidden
+        uiView.hapticEnabled = hapticEnabled
+        uiView.onTap = onTap
+        uiView.onDragStarted = onDragStarted
+        uiView.onDragEnded = onDragEnded
+        uiView.applyAppearance(collapsed: collapsed, dimmed: dimmed)
+    }
+}
+
+private final class FloatingMenuOrbOverlayView: UIView {
+    var hapticEnabled: Bool = true
+    var onTap: (() -> Void)?
+    var onDragStarted: (() -> Void)?
+    var onDragEnded: (() -> Void)?
+
+    private let orbView = OrbHandleView()
+    private var isDockedLeft: Bool = false
+    private var normY: CGFloat = 0.50
+    private var isCollapsedMode: Bool = false
+    private var isDimmedMode: Bool = false
+    private var isDragging: Bool = false
+    private var lastBoundsSize: CGSize = .zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isMultipleTouchEnabled = true
+        isExclusiveTouch = false
+
+        orbView.owner = self
+        addSubview(orbView)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, alpha >= 0.01 else { return nil }
+        // Generous hit area around the orb/edge pill so tapping on the screen edge is always effortless
+        let padX: CGFloat = isCollapsedMode ? 18 : 12
+        let padY: CGFloat = 12
+        if orbView.frame.insetBy(dx: -padX, dy: -padY).contains(point) {
+            return orbView
+        }
+        return nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.size != lastBoundsSize && bounds.width > 20 && bounds.height > 20 {
+            lastBoundsSize = bounds.size
+            if !isDragging {
+                snapToEdge(animated: false)
+            }
+        }
+    }
+
+    func applyAppearance(collapsed: Bool, dimmed: Bool) {
+        let changed = (collapsed != isCollapsedMode || dimmed != isDimmedMode)
+        isCollapsedMode = collapsed
+        isDimmedMode = dimmed
+        orbView.updateVisual(collapsed: collapsed, dockedLeft: isDockedLeft, dimmed: dimmed)
+        if changed && !isDragging && bounds.width > 20 {
+            snapToEdge(animated: true)
+        }
+    }
+
+    func handleDragBegan() {
+        isDragging = true
+        isDimmedMode = false
+        orbView.updateVisual(collapsed: false, dockedLeft: isDockedLeft, dimmed: false)
+        if orbView.bounds.width < 40 {
+            let c = orbView.center
+            orbView.bounds = CGRect(x: 0, y: 0, width: 42, height: 42)
+            orbView.center = c
+        }
+        onDragStarted?()
+    }
+
+    func handleDragMoved(to rawCenter: CGPoint) {
+        guard bounds.width > 20, bounds.height > 20 else { return }
+        let halfW = orbView.bounds.width * 0.5
+        let halfH = orbView.bounds.height * 0.5
+        let cx = max(halfW, min(bounds.width - halfW, rawCenter.x))
+        let cy = max(halfH + 8, min(bounds.height - halfH - 8, rawCenter.y))
+        orbView.center = CGPoint(x: cx, y: cy)
+    }
+
+    func handleDragEnded(wasTap: Bool) {
+        isDragging = false
+        if wasTap {
+            if hapticEnabled {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            onTap?()
+            return
+        }
+        if bounds.width > 20 && bounds.height > 20 {
+            isDockedLeft = orbView.center.x < bounds.width * 0.5
+            normY = max(0.08, min(0.92, orbView.center.y / bounds.height))
+        }
+        orbView.updateVisual(collapsed: isCollapsedMode, dockedLeft: isDockedLeft, dimmed: isDimmedMode)
+        snapToEdge(animated: true)
+        onDragEnded?()
+    }
+
+    private func snapToEdge(animated: Bool) {
+        guard bounds.width > 20, bounds.height > 20 else { return }
+        let targetSize: CGSize = isCollapsedMode ? CGSize(width: 8, height: 56) : CGSize(width: 42, height: 42)
+        let halfW = targetSize.width * 0.5
+        let halfH = targetSize.height * 0.5
+
+        // Flush physical screen edge snapping (0pt for edge handle, 2pt for orb, -7pt slight tuck when dimmed!)
+        let edgeInset: CGFloat = isCollapsedMode ? 0 : (isDimmedMode ? -7 : 2)
+        let targetX: CGFloat = isDockedLeft ? (edgeInset + halfW) : (bounds.width - edgeInset - halfW)
+        let targetY: CGFloat = max(halfH + 10, min(bounds.height - halfH - 10, normY * bounds.height))
+
+        let apply = {
+            self.orbView.bounds = CGRect(origin: .zero, size: targetSize)
+            self.orbView.center = CGPoint(x: targetX, y: targetY)
+            self.orbView.alpha = self.isDimmedMode && !self.isCollapsedMode ? 0.45 : 1.0
+            self.orbView.setNeedsLayout()
+            self.orbView.layoutIfNeeded()
+        }
+
+        if animated {
+            UIView.animate(withDuration: 0.24, delay: 0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0.6, options: [.allowUserInteraction], animations: apply)
+        } else {
+            apply()
+        }
+    }
+
+    private final class OrbHandleView: UIView {
+        weak var owner: FloatingMenuOrbOverlayView?
+        private let gradientLayer = CAGradientLayer()
+        private let iconView = UIImageView()
+        private weak var activeTouch: UITouch?
+        private var downInOwner: CGPoint = .zero
+        private var startCenter: CGPoint = .zero
+        private var didDrag: Bool = false
+        private var isCollapsed = false
+        private var isDockedLeft = false
+
+        override init(frame: CGRect) {
+            super.init(frame: CGRect(x: 0, y: 0, width: 42, height: 42))
+            isUserInteractionEnabled = true
+            isExclusiveTouch = true
+
+            gradientLayer.startPoint = CGPoint(x: 0, y: 0)
+            gradientLayer.endPoint = CGPoint(x: 1, y: 1)
+            layer.insertSublayer(gradientLayer, at: 0)
+
+            let cfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
+            iconView.image = UIImage(systemName: "slider.horizontal.3", withConfiguration: cfg)
+            iconView.tintColor = .white
+            iconView.contentMode = .center
+            addSubview(iconView)
+
+            layer.shadowColor = UIColor.black.cgColor
+            layer.shadowOpacity = 0.38
+            layer.shadowRadius = 6
+            layer.shadowOffset = CGSize(width: 0, height: 2)
+
+            updateVisual(collapsed: false, dockedLeft: false, dimmed: false)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            gradientLayer.frame = bounds
+            iconView.frame = bounds
+            if isCollapsed {
+                layer.cornerRadius = 4
+                layer.maskedCorners = isDockedLeft
+                    ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+                    : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+                gradientLayer.cornerRadius = 4
+                gradientLayer.maskedCorners = layer.maskedCorners
+            } else {
+                let r = min(bounds.width, bounds.height) * 0.5
+                layer.cornerRadius = r
+                layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+                gradientLayer.cornerRadius = r
+                gradientLayer.maskedCorners = layer.maskedCorners
+            }
+        }
+
+        func updateVisual(collapsed: Bool, dockedLeft: Bool, dimmed: Bool) {
+            isCollapsed = collapsed
+            isDockedLeft = dockedLeft
+            if collapsed {
+                gradientLayer.colors = [
+                    UIColor(red: 0.231, green: 0.510, blue: 0.965, alpha: 0.88).cgColor,
+                    UIColor(red: 0.024, green: 0.714, blue: 0.831, alpha: 0.88).cgColor
+                ]
+                layer.borderWidth = 0
+                iconView.isHidden = true
+            } else {
+                gradientLayer.colors = [
+                    UIColor(red: 0.106, green: 0.180, blue: 0.322, alpha: 0.90).cgColor,
+                    UIColor(red: 0.043, green: 0.078, blue: 0.157, alpha: 0.92).cgColor
+                ]
+                layer.borderWidth = 1.4
+                layer.borderColor = UIColor(red: 0.220, green: 0.741, blue: 0.973, alpha: dimmed ? 0.45 : 0.75).cgColor
+                iconView.isHidden = false
+            }
+            setNeedsLayout()
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard activeTouch == nil, let t = touches.first, let owner = owner else { return }
+            activeTouch = t
+            downInOwner = t.location(in: owner)
+            startCenter = center
+            didDrag = false
+            UIView.animate(withDuration: 0.07) { self.transform = CGAffineTransform(scaleX: 0.90, y: 0.90) }
+            owner.handleDragBegan()
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let at = activeTouch, touches.contains(at), let owner = owner else { return }
+            let cur = at.location(in: owner)
+            let dx = cur.x - downInOwner.x
+            let dy = cur.y - downInOwner.y
+            if !didDrag && hypot(dx, dy) > 8 {
+                didDrag = true
+            }
+            if didDrag {
+                owner.handleDragMoved(to: CGPoint(x: startCenter.x + dx, y: startCenter.y + dy))
+            }
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let at = activeTouch, touches.contains(at), let owner = owner else { return }
+            activeTouch = nil
+            let wasTap = !didDrag
+            UIView.animate(withDuration: 0.12) { self.transform = .identity }
+            owner.handleDragEnded(wasTap: wasTap)
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let at = activeTouch, touches.contains(at), let owner = owner else { return }
+            activeTouch = nil
+            UIView.animate(withDuration: 0.12) { self.transform = .identity }
+            owner.handleDragEnded(wasTap: false)
+        }
     }
 }
 
