@@ -1,11 +1,13 @@
 import Foundation
 import AVFoundation
 
-/// Full UltraLink v7 Direct UDP Streaming Client for iOS:
+/// Full UltraLink v7 Direct UDP Streaming Client for iOS (1:1 parity with Android NativeStreamClient.java):
 ///   - M7VD video reassembly + 0-RTT XOR-FEC (M7FC) + 1-RTT Selective NACK (M7NK) + Fast IDR (M7ID)
 ///   - Zero-copy VideoToolbox hardware decoding into AVSampleBufferDisplayLayer at up to 120Hz ProMotion
 ///   - Independent 48kHz stereo audio (M7AU)
-///   - Split input: zero-HOL unreliable UDP moves (M7IN) + reliable ordered clicks/keys/RPC (M7RC)
+///   - Split input: zero-HOL unreliable moves/scroll/touch-move (M7IN) + reliable clicks/keys/gestures/RPC (M7RC)
+///   - Dynamic M7KA 3D cursor visibility probing (byte 20) + M7KR host cursor unlock notification (byte 16)
+///   - Full native aspect-ratio `/api/v1/prepare-display` & `/api/v1/release-display` virtual display lifecycle
 public final class NativeStreamClient {
     public struct Stats {
         public var width: Int = 0
@@ -15,14 +17,54 @@ public final class NativeStreamClient {
         public var bitrateKbps: Int = 0
         public var codec: String = "HEVC"
         public var routeTag: String = ""
+        public var routeDetail: String = ""
         public var fecRecovered: Int = 0
     }
 
+    public struct StreamLaunchOptions {
+        public var width: Int
+        public var height: Int
+        public var fps: Int
+        public var bitrateKbps: Int
+        public var phoneNativeW: Int
+        public var phoneNativeH: Int
+        public var preferHevc: Bool
+        public var enableAudio: Bool
+        public var p2pSmartOpt: Bool
+        public var qualityLevel: Int
+        public var customBitrateMode: Bool
+        public var customRelay: String
+        public var skipPrepareDisplay: Bool
+
+        public init(
+            width: Int, height: Int, fps: Int, bitrateKbps: Int,
+            phoneNativeW: Int, phoneNativeH: Int,
+            preferHevc: Bool, enableAudio: Bool, p2pSmartOpt: Bool,
+            qualityLevel: Int, customBitrateMode: Bool,
+            customRelay: String, skipPrepareDisplay: Bool = false
+        ) {
+            self.width = width
+            self.height = height
+            self.fps = fps
+            self.bitrateKbps = bitrateKbps
+            self.phoneNativeW = phoneNativeW
+            self.phoneNativeH = phoneNativeH
+            self.preferHevc = preferHevc
+            self.enableAudio = enableAudio
+            self.p2pSmartOpt = p2pSmartOpt
+            self.qualityLevel = qualityLevel
+            self.customBitrateMode = customBitrateMode
+            self.customRelay = customRelay
+            self.skipPrepareDisplay = skipPrepareDisplay
+        }
+    }
+
     public var onStatus: ((String) -> Void)?
-    public var onConnected: ((Int, Int, Int, String, String) -> Void)?
+    public var onConnected: ((Int, Int, Int, String, String, String, Bool) -> Void)?
     public var onStatsUpdated: ((Stats) -> Void)?
     public var onHostCursorVisibility: ((Bool) -> Void)?
-    public var onDisconnected: ((String) -> Void)?
+    public var onAuthTokenRefreshed: ((String) -> Void)?
+    public var onDisconnected: ((String, Bool) -> Void)? // (reason, isUnexpectedError)
 
     private final class FrameAssembly {
         let frameId: UInt32
@@ -52,6 +94,7 @@ public final class NativeStreamClient {
     private let inputQueue = DispatchQueue(label: "com.novalink.inputtx", qos: .userInteractive)
     private let stateLock = NSLock()
 
+    private var endpoint: HostEndpoint?
     private var session: UltraLinkSession?
     private var relChannel: ReliableUdpChannel?
     private var videoDecoder: HardwareVideoDecoder?
@@ -60,6 +103,7 @@ public final class NativeStreamClient {
     private var closed = false
     private var connected = false
     private var audioEnabled = true
+    private var need3dCursorProbe = false
     private var authToken = ""
     private var inputSeq: UInt32 = 1
     private var lastFedFrameId: Int64 = -1
@@ -87,31 +131,55 @@ public final class NativeStreamClient {
         return v
     }
 
+    public var isWanSession: Bool {
+        stateLock.lock()
+        let v = session?.isWan ?? false
+        stateLock.unlock()
+        return v
+    }
+
+    public var activeRouteDetail: String {
+        stateLock.lock()
+        let v = liveStats.routeDetail.isEmpty ? liveStats.routeTag : liveStats.routeDetail
+        stateLock.unlock()
+        return v
+    }
+
     public func setAudioEnabled(_ enabled: Bool) {
         stateLock.lock()
         audioEnabled = enabled
+        let aud = audioPlayer
         stateLock.unlock()
+        if enabled { aud?.start() } else { aud?.stop() }
+    }
+
+    public func setNeed3dCursorProbe(_ need: Bool) {
+        stateLock.lock()
+        let changed = (need3dCursorProbe != need)
+        need3dCursorProbe = need
+        let sess = session
+        let rtt = lastRttMs
+        let isCl = closed
+        stateLock.unlock()
+
+        if changed && !isCl, let sess = sess {
+            sess.send(UltraLinkProtocol.buildKeepalivePacket(
+                connId: connId,
+                timestampMs: UltraLinkProtocol.nowEpochMs(),
+                measuredRttMs: rtt,
+                need3dCursorProbe: need
+            ))
+        }
     }
 
     public func start(
         endpoint: HostEndpoint,
         auth: String,
-        preset: QualityPreset,
-        preferHevc: Bool,
-        enableAudio: Bool,
-        customRelay: String,
+        options: StreamLaunchOptions,
         displayLayer: AVSampleBufferDisplayLayer
     ) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.runConnectAndStream(
-                endpoint: endpoint,
-                auth: auth,
-                preset: preset,
-                preferHevc: preferHevc,
-                enableAudio: enableAudio,
-                customRelay: customRelay,
-                displayLayer: displayLayer
-            )
+            self?.runConnectAndStream(endpoint: endpoint, auth: auth, options: options, displayLayer: displayLayer)
         }
     }
 
@@ -125,14 +193,11 @@ public final class NativeStreamClient {
     private func runConnectAndStream(
         endpoint: HostEndpoint,
         auth: String,
-        preset: QualityPreset,
-        preferHevc: Bool,
-        enableAudio: Bool,
-        customRelay: String,
+        options: StreamLaunchOptions,
         displayLayer: AVSampleBufferDisplayLayer
     ) {
         do {
-            let sess = try WanDirectClient.connectToHostSync(endpoint: endpoint, customRelayOverride: customRelay) { [weak self] status in
+            let sess = try WanDirectClient.connectToHostSync(endpoint: endpoint, customRelayOverride: options.customRelay) { [weak self] status in
                 self?.notifyStatus(status)
             }
             if isClosed() {
@@ -144,14 +209,16 @@ public final class NativeStreamClient {
             let audio = AudioStreamPlayer()
 
             stateLock.lock()
+            self.endpoint = endpoint
             self.session = sess
             self.authToken = auth.isEmpty ? endpoint.auth : auth
-            self.audioEnabled = enableAudio
+            self.audioEnabled = options.enableAudio
             self.videoDecoder = decoder
             self.audioPlayer = audio
             self.lastRttMs = sess.initialRttMs
             self.lastRxMs = UltraLinkProtocol.nowEpochMs()
             self.liveStats.routeTag = sess.routeTag
+            self.liveStats.routeDetail = sess.routeDetail
             self.liveStats.rttMs = sess.initialRttMs
             stateLock.unlock()
 
@@ -166,7 +233,6 @@ public final class NativeStreamClient {
             self.relChannel = rel
             stateLock.unlock()
 
-            // Start RX & Pump threads BEFORE sending HELLO / prepare-display
             let rxThread = Thread { [weak self] in self?.udpReceiveLoop() }
             rxThread.name = "MS7-iOS-UdpRx"
             rxThread.qualityOfService = .userInteractive
@@ -176,36 +242,60 @@ public final class NativeStreamClient {
             pumpThread.name = "MS7-iOS-Pump"
             pumpThread.start()
 
-            // Optional prepare-display RPC over M7RC (triggers automatic virtual display matching iPhone/iPad!)
-            notifyStatus("正在协商显示与画质 (\(sess.routeTag) · \(preset.width)×\(preset.height) @\(preset.fps)Hz)...")
-            let prepBody: [String: Any] = [
-                "width": preset.width,
-                "height": preset.height,
-                "fps": preset.fps,
-                "phoneW": preset.width,
-                "phoneH": preset.height,
-                "clientId": HostApiClient.clientDeviceId(),
-                "clientName": HostApiClient.clientDeviceName(),
-                "os": AppConstants.osName,
-                "version": AppConstants.appVersion,
-                "auth": self.authToken
-            ]
-            _ = callRpc(path: "/api/v1/prepare-display", body: prepBody, timeoutMs: 2200)
+            // Adaptive WAN start bitrate cap matching Android applyAdaptiveWanParameters()
+            var effBitrate = options.bitrateKbps
+            if sess.isWan && options.p2pSmartOpt && !options.customBitrateMode {
+                let wanCaps = [16_000, 11_000, 7_500, 4_500]
+                let cap = wanCaps[max(0, min(wanCaps.count - 1, options.qualityLevel))]
+                effBitrate = min(effBitrate, cap)
+            }
+            let effHevc = options.preferHevc || sess.isWan
 
-            // Send HELLO
+            // Prepare exact phone native fullscreen virtual display on PC (up to 2 attempts, matching Android)
+            if !options.skipPrepareDisplay {
+                notifyStatus("正在适配手机原生满屏虚拟显示器 (\(options.phoneNativeW)×\(options.phoneNativeH) @\(options.fps)Hz)...")
+                let prepBody: [String: Any] = [
+                    "width": options.width,
+                    "height": options.height,
+                    "fps": options.fps,
+                    "phoneW": options.phoneNativeW,
+                    "phoneH": options.phoneNativeH,
+                    "clientId": HostApiClient.clientDeviceId(),
+                    "clientName": HostApiClient.clientDeviceName(),
+                    "os": AppConstants.osName,
+                    "version": AppConstants.appVersion,
+                    "auth": self.authToken
+                ]
+                var prepResp: (status: Int, body: Data)? = nil
+                for attempt in 0..<2 {
+                    if isClosed() { return }
+                    prepResp = callRpc(path: "/api/v1/prepare-display", body: prepBody, timeoutMs: 8500)
+                    if prepResp != nil { break }
+                    if attempt == 0 { usleep(350_000) }
+                }
+                if let resp = prepResp,
+                   let obj = try? JSONSerialization.jsonObject(with: resp.body) as? [String: Any],
+                   (obj["reloadedSunshine"] as? Bool) == true {
+                    usleep(450_000)
+                }
+            }
+
+            if isClosed() { return }
+            notifyStatus("正在建立 UltraLink v7 极速画面通道 (\(sess.routeTag))...")
+
             let helloObj: [String: Any] = [
                 "auth": self.authToken,
                 "clientName": HostApiClient.clientDeviceName(),
                 "clientId": HostApiClient.clientDeviceId(),
                 "os": AppConstants.osName,
                 "version": AppConstants.appVersion,
-                "width": preset.width,
-                "height": preset.height,
-                "fps": preset.fps,
-                "bitrateKbps": preset.bitrateKbps,
-                "codec": preferHevc ? "hevc" : "h264",
+                "width": options.width,
+                "height": options.height,
+                "fps": options.fps,
+                "bitrateKbps": effBitrate,
+                "codec": effHevc ? "hevc" : "h264",
                 "isWan": sess.isWan,
-                "audio": enableAudio
+                "audio": options.enableAudio
             ]
             guard let helloData = try? JSONSerialization.data(withJSONObject: helloObj) else {
                 throw NSError(domain: "NovaLink", code: -1, userInfo: [NSLocalizedDescriptionKey: "编码 HELLO 失败"])
@@ -228,29 +318,39 @@ public final class NativeStreamClient {
                 throw NSError(domain: "NovaLink", code: 401, userInfo: [NSLocalizedDescriptionKey: err])
             }
 
-            let negW = (welcome["width"] as? Int) ?? preset.width
-            let negH = (welcome["height"] as? Int) ?? preset.height
-            let negFps = (welcome["fps"] as? Int) ?? preset.fps
-            let negCodec = (welcome["codec"] as? String) ?? (preferHevc ? "hevc" : "h264")
+            if let newToken = welcome["authToken"] as? String, !newToken.isEmpty {
+                stateLock.lock()
+                authToken = newToken
+                stateLock.unlock()
+                DispatchQueue.main.async { [weak self] in
+                    self?.onAuthTokenRefreshed?(newToken)
+                }
+            }
+
+            let negW = (welcome["width"] as? Int) ?? options.width
+            let negH = (welcome["height"] as? Int) ?? options.height
+            let negFps = (welcome["fps"] as? Int) ?? options.fps
+            let negCodec = (welcome["codec"] as? String) ?? (effHevc ? "hevc" : "h264")
             let encoder = (welcome["encoder"] as? String) ?? "硬件编码"
+            let dispName = (welcome["displayName"] as? String) ?? ""
 
             decoder.configure(codec: negCodec)
-            if enableAudio { audio.start() }
+            if options.enableAudio { audio.start() }
 
             stateLock.lock()
             connected = true
             liveStats.width = negW
             liveStats.height = negH
-            liveStats.codec = negCodec.uppercased()
+            liveStats.codec = negCodec.lowercased().contains("hevc") || negCodec.lowercased().contains("265") ? "HEVC" : "H.264"
             stateLock.unlock()
 
             DispatchQueue.main.async { [weak self] in
-                self?.onConnected?(negW, negH, negFps, negCodec, encoder)
+                self?.onConnected?(negW, negH, negFps, negCodec, encoder, dispName, sess.isWan)
             }
         } catch {
             stop()
             DispatchQueue.main.async { [weak self] in
-                self?.onDisconnected?(error.localizedDescription)
+                self?.onDisconnected?(error.localizedDescription, true)
             }
         }
     }
@@ -323,6 +423,33 @@ public final class NativeStreamClient {
         return nil
     }
 
+    /// Async RPC over UltraLink M7RC first (works across 5G/WAN/NAT!), with LAN HTTP fallback when on LAN.
+    public func callRpcAsync(path: String, body: [String: Any]?, timeoutMs: Int = 3500) async -> (status: Int, body: Data)? {
+        let epSnapshot: HostEndpoint?
+        let isWan: Bool
+        let token: String
+        stateLock.lock()
+        epSnapshot = endpoint
+        isWan = session?.isWan ?? false
+        token = authToken
+        stateLock.unlock()
+
+        let rpcResult: (status: Int, body: Data)? = await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                cont.resume(returning: self?.callRpc(path: path, body: body, timeoutMs: timeoutMs))
+            }
+        }
+        if let r = rpcResult { return r }
+        if !isWan, let ep = epSnapshot {
+            var enriched = body ?? [:]
+            if enriched["auth"] == nil { enriched["auth"] = token }
+            if let httpRes = await HostApiClient.postJson(to: ep, path: path, body: enriched, timeoutSec: Double(timeoutMs) / 1000.0) {
+                return (httpRes.status, httpRes.data)
+            }
+        }
+        return nil
+    }
+
     // MARK: - UDP Receive, XOR-FEC, Selective NACK & Video Assembly
 
     private func udpReceiveLoop() {
@@ -375,7 +502,6 @@ public final class NativeStreamClient {
         func drainPending(nowMs: Int64) {
             guard !pending.isEmpty else { return }
 
-            // 1. Keyframe jump if a newer complete IDR is available
             var bestKeyFid: UInt32? = nil
             for (fid, fa) in pending where fa.isKey && fa.gotCount == fa.pktTotal {
                 if bestKeyFid == nil || fid > bestKeyFid! { bestKeyFid = fid }
@@ -388,7 +514,6 @@ public final class NativeStreamClient {
                 deliver(kFa)
             }
 
-            // 2. Ordered delivery of consecutive frames
             if !awaitingKey {
                 while !pending.isEmpty {
                     guard let minFid = pending.keys.min(), let fa = pending[minFid] else { break }
@@ -402,7 +527,6 @@ public final class NativeStreamClient {
                 }
             }
 
-            // 3. Stale frame expiry -> request clean IDR
             if let oldestFid = pending.keys.min(), let oldest = pending[oldestFid] {
                 stateLock.lock()
                 let rtt = lastRttMs
@@ -432,7 +556,7 @@ public final class NativeStreamClient {
                 if isConn && idleMs > 6500 {
                     stop()
                     DispatchQueue.main.async { [weak self] in
-                        self?.onDisconnected?("网络连接中断，心跳超时")
+                        self?.onDisconnected?("网络中断或切换，心跳超时", true)
                     }
                     break
                 }
@@ -605,18 +729,24 @@ public final class NativeStreamClient {
         var lastKa: Int64 = 0
         var lastSec = UltraLinkProtocol.nowEpochMs()
         while !isClosed() {
-            usleep(12_000)
+            usleep(10_000)
             stateLock.lock()
             let rel = relChannel
             let sess = session
             let rtt = lastRttMs
+            let probe = need3dCursorProbe
             stateLock.unlock()
 
             rel?.pumpRetransmits()
             let now = UltraLinkProtocol.nowEpochMs()
             if now - lastKa >= 250, let sess = sess {
                 lastKa = now
-                sess.send(UltraLinkProtocol.buildKeepalivePacket(connId: connId, timestampMs: now, measuredRttMs: rtt))
+                sess.send(UltraLinkProtocol.buildKeepalivePacket(
+                    connId: connId,
+                    timestampMs: now,
+                    measuredRttMs: rtt,
+                    need3dCursorProbe: probe
+                ))
             }
             if now - lastSec >= 1000 {
                 let dt = max(1, now - lastSec)
@@ -639,24 +769,7 @@ public final class NativeStreamClient {
         }
     }
 
-    // MARK: - Split Input API (Zero-HOL Unreliable Moves + Reliable Ordered Clicks/Keys)
-
-    public func sendReconfig(preset: QualityPreset) {
-        stateLock.lock()
-        let rel = relChannel
-        let isCl = closed
-        stateLock.unlock()
-        guard !isCl, let rel = rel else { return }
-        let obj: [String: Any] = [
-            "width": preset.width,
-            "height": preset.height,
-            "fps": preset.fps,
-            "bitrateKbps": preset.bitrateKbps
-        ]
-        if let data = try? JSONSerialization.data(withJSONObject: obj) {
-            rel.sendMessage(type: UltraLinkProtocol.msgReconfig, payload: data)
-        }
-    }
+    // MARK: - Complete Split Input API (Exact Parity with Android StreamInputRouter)
 
     private func sendUnreliableInput(_ payload: Data) {
         inputQueue.async { [weak self] in
@@ -737,10 +850,57 @@ public final class NativeStreamClient {
         sendReliableInput(p)
     }
 
-    public func sendKeyCombo(_ vkCodes: [UInt16]) {
-        for vk in vkCodes { sendKeyboard(vkCode: vk, down: true) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.045) { [weak self] in
-            for vk in vkCodes.reversed() { self?.sendKeyboard(vkCode: vk, down: false) }
+    /// Sends Windows shortcut with Android modifier bitmask: 0x01=Shift, 0x02=Ctrl, 0x04=Alt, 0x08=Win.
+    public func sendShortcut(vk: UInt16, modifiers: UInt8) {
+        var mods: [UInt16] = []
+        if (modifiers & 0x01) != 0 { mods.append(0x10) }
+        if (modifiers & 0x02) != 0 { mods.append(0x11) }
+        if (modifiers & 0x04) != 0 { mods.append(0x12) }
+        if (modifiers & 0x08) != 0 { mods.append(0x5B) }
+        for m in mods { sendKeyboard(vkCode: m, down: true) }
+        sendKeyboard(vkCode: vk, down: true)
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.sendKeyboard(vkCode: vk, down: false)
+            for m in mods.reversed() { self?.sendKeyboard(vkCode: m, down: false) }
+        }
+    }
+
+    /// Native Windows Multi-Touch injection (`IN_TOUCH = 8`, 12 bytes).
+    /// eventType: 1=DOWN, 2=UP, 3=MOVE, 4=CANCEL, 7=CANCEL_ALL.
+    public func sendNativeTouch(eventType: UInt8, pointerId: Int32, nx: Float, ny: Float, pressure: Float = 0.7) {
+        let clampedX = max(0, min(1, nx))
+        let clampedY = max(0, min(1, ny))
+        let ux = UInt16(clamping: Int(round(clampedX * 65535.0)))
+        let uy = UInt16(clamping: Int(round(clampedY * 65535.0)))
+        let up = UInt16(clamping: max(1, min(1024, Int(round((pressure > 0.05 ? pressure : 0.7) * 1024.0)))))
+
+        var p = Data(capacity: 12)
+        p.append(UltraLinkProtocol.inTouch)
+        p.append(eventType)
+        UltraLinkProtocol.appendUInt32BE(&p, UInt32(bitPattern: pointerId))
+        UltraLinkProtocol.appendUInt16BE(&p, ux)
+        UltraLinkProtocol.appendUInt16BE(&p, uy)
+        UltraLinkProtocol.appendUInt16BE(&p, up)
+
+        if eventType == 0x03 || eventType == 0x00 {
+            sendUnreliableInput(p)
+        } else {
+            sendReliableInput(p)
+        }
+    }
+
+    /// Windows 10/11 Precision Touchpad Gesture (`IN_TRACKPAD_GESTURE = 9`, 5 bytes).
+    public func sendTrackpadGesture(action: UInt8, param1: Int16 = 0, param2: UInt8 = 0) {
+        var p = Data(capacity: 5)
+        p.append(UltraLinkProtocol.inTrackpadGesture)
+        p.append(action)
+        UltraLinkProtocol.appendInt16BE(&p, param1)
+        p.append(param2)
+
+        if action == 2 { // PINCH_DELTA
+            sendUnreliableInput(p)
+        } else {
+            sendReliableInput(p)
         }
     }
 

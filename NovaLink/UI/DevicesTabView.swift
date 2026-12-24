@@ -1,442 +1,725 @@
 import SwiftUI
+import PhotosUI
+import UIKit
 
+/// 1:1 SwiftUI port of Android Tab 0 (星驰工作台) + Full-Screen Slide-In DeviceDetailOverlayView.
 public struct DevicesTabView: View {
     @EnvironmentObject private var store: AppStore
-    @State private var showQrScanner = false
-    @State private var detailHost: HostEndpoint? = nil
+
+    @State private var onlineExpanded: Bool = true
+    @State private var offlineExpanded: Bool = true
+    @State private var refreshSpinAngle: Double = 0
+    @State private var showQrScanner: Bool = false
     @State private var toastMsg: String? = nil
 
     public init() {}
 
     public var body: some View {
-        NavigationStack {
-            ZStack {
-                AmbientBackground()
+        DevicesTabContent(
+            wallClient: store.screenWallClient,
+            onlineExpanded: $onlineExpanded,
+            offlineExpanded: $offlineExpanded,
+            refreshSpinAngle: $refreshSpinAngle,
+            showQrScanner: $showQrScanner,
+            toastMsg: $toastMsg
+        )
+    }
+}
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        headerRow
+private struct DevicesTabContent: View {
+    @EnvironmentObject private var store: AppStore
+    @ObservedObject var wallClient: ScreenWallStreamClient
+    @Environment(\.colorScheme) private var scheme
 
-                        // Section 1: Online Workstations
-                        HStack(spacing: 7) {
-                            Circle().fill(NovaTheme.emerald).frame(width: 8, height: 8)
-                            Text("在线工作站 · \(store.onlineHosts.count)")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundColor(.secondary)
-                            Spacer()
-                            if store.isScanning {
-                                ProgressView().scaleEffect(0.8)
-                            }
-                        }
+    @Binding var onlineExpanded: Bool
+    @Binding var offlineExpanded: Bool
+    @Binding var refreshSpinAngle: Double
+    @Binding var showQrScanner: Bool
+    @Binding var toastMsg: String?
 
-                        if store.onlineHosts.isEmpty {
-                            emptyHintCard
-                        } else {
-                            if let hero = store.onlineHosts.first {
-                                HeroHostCard(endpoint: hero) {
-                                    store.connect(to: hero)
-                                } onDetail: {
-                                    detailHost = hero
-                                }
-                            }
-                            ForEach(Array(store.onlineHosts.dropFirst())) { ep in
-                                CompactHostCard(endpoint: ep, isOnline: true) {
-                                    store.connect(to: ep)
-                                } onDetail: {
-                                    detailHost = ep
-                                }
-                            }
-                        }
-
-                        // Section 2: Offline Saved PCs
-                        if !store.offlineHosts.isEmpty {
-                            HStack(spacing: 7) {
-                                Circle().fill(Color.gray.opacity(0.6)).frame(width: 8, height: 8)
-                                Text("离线设备 · \(store.offlineHosts.count)")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundColor(.secondary)
-                            }
-                            .padding(.top, 6)
-
-                            ForEach(store.offlineHosts) { ep in
-                                CompactHostCard(endpoint: ep, isOnline: false) {
-                                    wakeHost(ep)
-                                } onDetail: {
-                                    detailHost = ep
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 12)
-                    .padding(.bottom, 28)
-                }
-                .refreshable {
-                    await store.scanLan()
-                }
-
-                if let msg = toastMsg {
-                    VStack {
+    var body: some View {
+        let dark = (scheme == .dark)
+        ZStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Editorial Header + Top-Right 2 Circular Glass Orbs
+                    HStack(alignment: .center) {
+                        EditorialHeaderView(eyebrow: "NOVALINK · ULTRALINK V7", title: "星驰工作台")
                         Spacer()
-                        Text(msg)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(Capsule().fill(Color.black.opacity(0.82)))
-                            .padding(.bottom, 20)
+                        HStack(spacing: 10) {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.42)) { refreshSpinAngle += 360 }
+                                showToast("正在扫描在线电脑...")
+                                Task { await store.scanLan() }
+                            } label: {
+                                Image(systemName: "macbook.and.iphone")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(NovaTheme.textPrimary(dark: dark))
+                                    .rotationEffect(.degrees(refreshSpinAngle))
+                                    .frame(width: 40, height: 40)
+                                    .liquidGlassCard(cornerRadius: 20)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button { showQrScanner = true } label: {
+                                Image(systemName: "qrcode.viewfinder")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundColor(NovaTheme.eyebrow(dark: dark))
+                                    .frame(width: 40, height: 40)
+                                    .liquidGlassCard(cornerRadius: 20)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .transition(.opacity)
+                    .padding(.horizontal, 2)
+                    .padding(.top, 4)
+                    .padding(.bottom, 18)
+
+                    // Collapsible Section 1: 在线工作站
+                    Button {
+                        withAnimation(.easeOut(duration: 0.20)) { onlineExpanded.toggle() }
+                    } label: {
+                        HStack(spacing: 7) {
+                            Circle().fill(NovaTheme.emerald).frame(width: 7, height: 7)
+                            Text("在线工作站 · \(store.onlineHosts.count)")
+                                .font(.system(size: 12.2, weight: .bold))
+                                .tracking(0.5)
+                                .foregroundColor(NovaTheme.textSecondary(dark: dark))
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(NovaTheme.textSecondary(dark: dark))
+                                .rotationEffect(.degrees(onlineExpanded ? 0 : 180))
+                            Spacer()
+                            if store.isScanning { ProgressView().scaleEffect(0.75) }
+                        }
+                        .padding(.horizontal, 2)
+                        .padding(.bottom, 10)
+                    }
+                    .buttonStyle(.plain)
+
+                    if onlineExpanded {
+                        if let hero = store.onlineHosts.first {
+                            HeroWorkstationCard(
+                                endpoint: hero,
+                                feed: wallClient.feeds[hero.stableKey],
+                                coverRevision: store.coverRevision,
+                                screenWallEnabled: store.screenWallEnabled,
+                                onConnect: { store.connect(to: hero) },
+                                onDetail: { withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.23)) { store.detailHost = hero } }
+                            )
+                            .padding(.bottom, 14)
+
+                            ForEach(Array(store.onlineHosts.dropFirst())) { ep in
+                                CompactWorkstationCard(
+                                    endpoint: ep,
+                                    isOnline: true,
+                                    feed: wallClient.feeds[ep.stableKey],
+                                    coverRevision: store.coverRevision,
+                                    screenWallEnabled: store.screenWallEnabled,
+                                    onPrimary: { store.connect(to: ep) },
+                                    onDetail: { withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.23)) { store.detailHost = ep } }
+                                )
+                                .padding(.bottom, 11)
+                            }
+                        }
+                    }
+
+                    // Collapsible Section 2: 离线设备
+                    if !store.offlineHosts.isEmpty {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.20)) { offlineExpanded.toggle() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("离线设备 · \(store.offlineHosts.count)")
+                                    .font(.system(size: 12.2, weight: .bold))
+                                    .tracking(0.5)
+                                    .foregroundColor(NovaTheme.textSecondary(dark: dark))
+                                Image(systemName: "chevron.up")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(NovaTheme.textSecondary(dark: dark))
+                                    .rotationEffect(.degrees(offlineExpanded ? 0 : 180))
+                                Spacer()
+                            }
+                            .padding(.horizontal, 2)
+                            .padding(.top, 14)
+                            .padding(.bottom, 10)
+                        }
+                        .buttonStyle(.plain)
+
+                        if offlineExpanded {
+                            ForEach(store.offlineHosts) { ep in
+                                CompactWorkstationCard(
+                                    endpoint: ep,
+                                    isOnline: false,
+                                    feed: nil,
+                                    coverRevision: store.coverRevision,
+                                    screenWallEnabled: false,
+                                    onPrimary: { wakeOfflineHost(ep) },
+                                    onDetail: { withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.23)) { store.detailHost = ep } }
+                                )
+                                .padding(.bottom, 11)
+                            }
+                        }
+                    }
+
+                    // Empty State
+                    if store.onlineHosts.isEmpty && store.offlineHosts.isEmpty {
+                        Text("暂未发现在线工作站\n请确认电脑已启动 NovaLink · 下拉刷新或点击右上角扫码秒连")
+                            .font(.system(size: 12.8))
+                            .foregroundColor(NovaTheme.textSecondary(dark: dark))
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(4)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 34)
+                            .liquidGlassCard(cornerRadius: 20)
+                            .padding(.top, 8)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 104)
+            }
+            .refreshable {
+                await store.scanLan()
+            }
+
+            if let msg = toastMsg {
+                VStack {
+                    Spacer()
+                    Text(msg)
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(Color.black.opacity(0.84)))
+                        .padding(.bottom, 92)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .sheet(isPresented: $showQrScanner) {
+            QrScannerView { code in
+                showQrScanner = false
+                if let ep = HostEndpoint.parseQrOrUrl(code) {
+                    store.connect(to: ep)
+                } else {
+                    showToast("无法识别的 NovaLink 二维码")
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
-            .sheet(isPresented: $showQrScanner) {
-                QrScannerView { code in
-                    showQrScanner = false
-                    if let ep = store.parseAndConnectQr(code) {
-                        store.connect(to: ep)
-                    } else {
-                        showToast("无法识别的 NovaLink 二维码")
-                    }
-                }
-            }
-            .sheet(item: $detailHost) { ep in
-                DeviceDetailSheet(endpoint: ep)
-                    .environmentObject(store)
-            }
         }
     }
 
-    private var headerRow: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("NOVALINK · ULTRALINK V7")
-                    .font(.caption2.weight(.bold))
-                    .tracking(1.6)
-                    .foregroundColor(NovaTheme.cyan)
-                Text("星驰工作台")
-                    .font(.system(size: 28, weight: .bold))
-            }
-            Spacer()
-            Button {
-                Task { await store.scanLan() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 40, height: 40)
-                    .liquidGlassCard(cornerRadius: 20)
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                showQrScanner = true
-            } label: {
-                Image(systemName: "qrcode.viewfinder")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(NovaTheme.cyan)
-                    .frame(width: 40, height: 40)
-                    .liquidGlassCard(cornerRadius: 20)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var emptyHintCard: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "desktopcomputer.trianglebadge.exclamationmark")
-                .font(.system(size: 34))
-                .foregroundColor(NovaTheme.cyan)
-            Text("暂未发现在线电脑")
-                .font(.headline)
-            Text("请确认电脑端已启动 NovaLink，下拉刷新局域网，或点击右上角扫码 / 前往「直连」页输入 9 位识别码。")
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 32)
-        .padding(.horizontal, 18)
-        .liquidGlassCard(cornerRadius: 20)
-    }
-
-    private func wakeHost(_ ep: HostEndpoint) {
-        if ep.macAddress.isEmpty {
-            showToast("该设备未记录网卡 MAC 地址，可在详情中补填后唤醒")
-            detailHost = ep
+    private func wakeOfflineHost(_ ep: HostEndpoint) {
+        if ep.macAddress.trimmingCharacters(in: .whitespaces).isEmpty {
+            showToast("未记录该设备网卡 MAC，请在详情中编辑补填")
+            withAnimation { store.detailHost = ep }
             return
         }
         let ok = HostApiClient.sendWakeOnLan(macAddress: ep.macAddress)
-        showToast(ok ? "已向 \(ep.hostName) 发送远程开机魔术包" : "MAC 地址格式无效")
+        showToast(ok ? "⚡ 已发送 Wake-on-LAN 远程开机包" : "MAC 地址格式无效")
     }
 
     private func showToast(_ msg: String) {
-        withAnimation { toastMsg = msg }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
-            withAnimation { if toastMsg == msg { toastMsg = nil } }
+        toastMsg = msg
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            if toastMsg == msg { toastMsg = nil }
         }
     }
 }
 
-private struct HeroHostCard: View {
+// MARK: - 220pt Hero Workstation Card (Live MJPEG Preview / Custom Cover / Win11 Wallpaper)
+
+private struct HeroWorkstationCard: View {
     let endpoint: HostEndpoint
+    let feed: ScreenWallFeedState?
+    let coverRevision: Int
+    let screenWallEnabled: Bool
     let onConnect: () -> Void
     let onDetail: () -> Void
 
+    private var previewImage: UIImage? {
+        if screenWallEnabled, let live = feed?.image { return live }
+        _ = coverRevision
+        return CoverImageStore.loadCover(for: endpoint.stableKey)
+    }
+
+    private var statusBadgeText: String {
+        let route = endpoint.liveRouteTag.isEmpty ? "局域网" : endpoint.liveRouteTag
+        let rttPart = endpoint.liveLatencyMs > 0 ? " · \(endpoint.liveLatencyMs)ms" : ""
+        if screenWallEnabled, let f = feed, f.isLive {
+            return "LIVE \(max(1, f.fps))fps · \(f.resTag) · \(route)\(rttPart)"
+        }
+        return "在线 · \(route)\(rttPart)"
+    }
+
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(NovaTheme.heroGradient)
+            Win11WallpaperView(muted: false)
 
-            Circle()
-                .fill(Color.white.opacity(0.14))
-                .frame(width: 210, height: 210)
-                .blur(radius: 36)
-                .offset(x: 110, y: -60)
+            if let img = previewImage {
+                GeometryReader { g in
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: g.size.width, height: g.size.height)
+                        .clipped()
+                }
+            }
 
-            VStack(alignment: .leading) {
+            // Bottom Scrim + Top Pills
+            VStack {
                 HStack {
                     HStack(spacing: 6) {
                         Circle().fill(NovaTheme.emerald).frame(width: 7, height: 7)
-                        Text("在线 · \(endpoint.liveRouteTag.isEmpty ? "局域网" : endpoint.liveRouteTag)")
-                            .font(.caption2.weight(.bold))
+                        Text(statusBadgeText)
+                            .font(.system(size: 10.8, weight: .bold))
                             .foregroundColor(.white)
+                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.black.opacity(0.36)))
+                    .padding(.leading, 10).padding(.trailing, 11).padding(.vertical, 4.5)
+                    .background(Capsule().fill(Color(red: 0.035, green: 0.051, blue: 0.086).opacity(0.72)).overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.8)))
 
                     Spacer()
 
                     Button(action: onDetail) {
                         Text("详情 ⋮")
-                            .font(.caption2.weight(.bold))
+                            .font(.system(size: 10.8, weight: .bold))
                             .foregroundColor(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.black.opacity(0.36)))
+                            .padding(.horizontal, 10).padding(.vertical, 4.5)
+                            .background(Capsule().fill(Color(red: 0.035, green: 0.051, blue: 0.086).opacity(0.66)).overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.8)))
                     }
                 }
+                .padding(12)
 
                 Spacer()
 
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(endpoint.hostName)
-                            .font(.title2.weight(.bold))
+                HStack(alignment: .bottom, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(endpoint.displayTitle)
+                            .font(.system(size: 19.5, weight: .bold))
                             .foregroundColor(.white)
                             .lineLimit(1)
                         Text("2K 120Hz · HEVC · UltraLink v7")
-                            .font(.caption)
-                            .foregroundColor(.white.opacity(0.78))
-                        if !endpoint.formattedCode.isEmpty {
-                            Text(endpoint.formattedCode)
-                                .font(.caption2.monospaced())
-                                .foregroundColor(.white.opacity(0.66))
-                        }
+                            .font(.system(size: 11))
+                            .foregroundColor(Color(red: 0.796, green: 0.835, blue: 0.882).opacity(0.75))
                     }
                     Spacer()
                     Button(action: onConnect) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "bolt.fill")
-                            Text("连接")
-                        }
-                        .font(.subheadline.weight(.bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 11)
-                        .background(Capsule().fill(NovaTheme.primaryGradient))
-                        .shadow(color: NovaTheme.accent.opacity(0.55), radius: 10, x: 0, y: 4)
+                        Text("⚡ 连接")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(NovaTheme.primaryGradient).overlay(Capsule().stroke(Color.white.opacity(0.32), lineWidth: 0.9)))
                     }
                 }
+                .padding(.leading, 16).padding(.trailing, 14).padding(.top, 26).padding(.bottom, 15)
+                .background(
+                    LinearGradient(
+                        colors: [Color(red: 0.024, green: 0.031, blue: 0.055).opacity(0), Color(red: 0.027, green: 0.039, blue: 0.071).opacity(0.73), Color(red: 0.027, green: 0.039, blue: 0.071).opacity(0.95)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
             }
-            .padding(18)
         }
-        .frame(height: 196)
-        .shadow(color: NovaTheme.accent.opacity(0.28), radius: 18, x: 0, y: 8)
+        .frame(height: 220)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .liquidGlassCard(cornerRadius: 22)
         .onTapGesture(perform: onDetail)
     }
 }
 
-private struct CompactHostCard: View {
+// MARK: - 88pt Compact Workstation Card (108x68pt Preview Thumbnail)
+
+private struct CompactWorkstationCard: View {
+    @Environment(\.colorScheme) private var scheme
     let endpoint: HostEndpoint
     let isOnline: Bool
+    let feed: ScreenWallFeedState?
+    let coverRevision: Int
+    let screenWallEnabled: Bool
     let onPrimary: () -> Void
     let onDetail: () -> Void
 
+    private var previewImage: UIImage? {
+        if isOnline && screenWallEnabled, let live = feed?.image { return live }
+        _ = coverRevision
+        return CoverImageStore.loadCover(for: endpoint.stableKey)
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isOnline ? NovaTheme.heroGradient : LinearGradient(colors: [Color.gray.opacity(0.4), Color.gray.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 54, height: 54)
-                Image(systemName: "desktopcomputer")
-                    .font(.system(size: 22))
-                    .foregroundColor(.white)
+        let dark = (scheme == .dark)
+        HStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                Win11WallpaperView(muted: !isOnline)
+                if let img = previewImage {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 108, height: 68)
+                        .clipped()
+                }
+                Circle()
+                    .fill(isOnline ? NovaTheme.emerald : Color(red: 0.392, green: 0.455, blue: 0.545))
+                    .frame(width: 8, height: 8)
+                    .padding(6)
             }
+            .frame(width: 108, height: 68)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(endpoint.hostName)
-                    .font(.headline)
+                Text(endpoint.displayTitle)
+                    .font(.system(size: 15.5, weight: .bold))
+                    .foregroundColor(NovaTheme.textPrimary(dark: dark))
                     .lineLimit(1)
-                Text(isOnline ? (endpoint.liveRouteTag.isEmpty ? "局域网在线" : endpoint.liveRouteTag) : "已离线 · \(endpoint.formattedCode)")
-                    .font(.caption)
-                    .foregroundColor(isOnline ? NovaTheme.cyan : .secondary)
+                if isOnline {
+                    let route = endpoint.liveRouteTag.isEmpty ? "局域网" : endpoint.liveRouteTag
+                    let rtt = endpoint.liveLatencyMs > 0 ? " · \(endpoint.liveLatencyMs)ms" : ""
+                    Text("\(route)\(rtt)")
+                        .font(.system(size: 11.2))
+                        .foregroundColor(NovaTheme.eyebrow(dark: dark))
+                        .lineLimit(1)
+                } else {
+                    Text("已离线 · \(endpoint.formattedCode)")
+                        .font(.system(size: 11.2))
+                        .foregroundColor(NovaTheme.textSecondary(dark: dark))
+                        .lineLimit(1)
+                }
             }
-            Spacer()
+            .padding(.leading, 13)
+            .padding(.trailing, 8)
+
+            Spacer(minLength: 4)
+
             Button(action: onPrimary) {
                 Text(isOnline ? "连接" : "唤醒")
-                    .font(.caption.weight(.bold))
-                    .foregroundColor(isOnline ? .white : .primary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Capsule().fill(isOnline ? AnyShapeStyle(NovaTheme.primaryGradient) : AnyShapeStyle(Color.gray.opacity(0.2))))
+                    .font(.system(size: 11.8, weight: .bold))
+                    .foregroundColor(isOnline ? .white : NovaTheme.textSecondary(dark: dark))
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 6.5)
+                    .background(Capsule().fill(isOnline ? AnyShapeStyle(NovaTheme.primaryGradient) : AnyShapeStyle(NovaTheme.pillBg(dark: dark))))
             }
         }
-        .padding(12)
+        .padding(.leading, 10).padding(.trailing, 12).padding(.vertical, 10)
+        .frame(height: 88)
         .liquidGlassCard(cornerRadius: 18)
         .onTapGesture(perform: onDetail)
     }
 }
 
-private struct DeviceDetailSheet: View {
+// MARK: - Full-Screen Device Detail Overlay (1:1 Android detailOverlay)
+
+public struct DeviceDetailOverlayView: View {
     @EnvironmentObject private var store: AppStore
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     let endpoint: HostEndpoint
 
     @State private var quickApps: [QuickLaunchApp] = []
-    @State private var actionFeedback: String = ""
-    @State private var terminalCmd: String = "hostname; Get-Date"
-    @State private var terminalOut: String = ""
-    @State private var showTerminal = false
+    @State private var selectedPhoto: PhotosPickerItem? = nil
+    @State private var showMoreMenu = false
+    @State private var showSecurityActions = false
+    @State private var showTerminalDialog = false
+    @State private var terminalCmd = "hostname; Get-Date"
+    @State private var terminalOutput: String? = nil
+    @State private var showEditAliasDialog = false
+    @State private var editName = ""
+    @State private var editMac = ""
+    @State private var showAuthDialog = false
+    @State private var newAuthCode = ""
+    @State private var toastMsg: String? = nil
 
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("设备信息") {
-                    LabeledContent("名称", value: endpoint.hostName)
-                    if !endpoint.deviceId.isEmpty { LabeledContent("9 位识别码", value: endpoint.formattedCode) }
-                    if !endpoint.lanIp.isEmpty { LabeledContent("局域网 IP", value: endpoint.lanIp) }
-                    if !endpoint.publicIpv6.isEmpty { LabeledContent("公网 IPv6", value: endpoint.publicIpv6) }
-                    if !endpoint.macAddress.isEmpty { LabeledContent("网卡 MAC", value: endpoint.macAddress) }
-                }
+    private var liveEndpoint: HostEndpoint {
+        store.onlineHosts.first(where: { $0.stableKey == endpoint.stableKey })
+            ?? store.savedHosts.first(where: { $0.stableKey == endpoint.stableKey })
+            ?? endpoint
+    }
 
-                Section("远程控制") {
+    public var body: some View {
+        let dark = (scheme == .dark)
+        let ep = liveEndpoint
+        let feed = store.screenWallClient.feeds[ep.stableKey]
+        let previewImg = feed?.image ?? CoverImageStore.loadCover(for: ep.stableKey)
+
+        ZStack {
+            AmbientBackground()
+
+            VStack(spacing: 0) {
+                // Top Bar
+                HStack(spacing: 10) {
                     Button {
-                        dismiss()
-                        store.connect(to: endpoint)
+                        withAnimation(.easeOut(duration: 0.17)) { store.detailHost = nil }
                     } label: {
-                        Label("立即发起 2K 120Hz 远控", systemImage: "bolt.fill")
-                            .font(.headline)
-                            .foregroundColor(NovaTheme.accent)
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(NovaTheme.textPrimary(dark: dark))
+                            .frame(width: 38, height: 38)
+                            .liquidGlassCard(cornerRadius: 19)
+                    }
+
+                    HStack(spacing: 5) {
+                        Circle().fill(ep.isOnline ? NovaTheme.emerald : Color.gray).frame(width: 7, height: 7)
+                        Text(ep.isOnline ? "在线 · \(ep.liveRouteTag.isEmpty ? "局域网" : ep.liveRouteTag)" : "离线")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(ep.isOnline ? .white : NovaTheme.textSecondary(dark: dark))
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 4.5)
+                    .background(Capsule().fill(ep.isOnline ? Color(red: 0.078, green: 0.102, blue: 0.161) : NovaTheme.pillBg(dark: dark)))
+
+                    Text(ep.displayTitle)
+                        .font(.system(size: 17.5, weight: .bold))
+                        .foregroundColor(NovaTheme.textPrimary(dark: dark))
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    Button { showMoreMenu = true } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(NovaTheme.textPrimary(dark: dark))
+                            .frame(width: 38, height: 38)
+                            .liquidGlassCard(cornerRadius: 19)
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
 
-                Section("远程电源与快捷指令") {
-                    HStack(spacing: 10) {
-                        quickActionBtn("锁屏", icon: "lock.fill", action: "lock")
-                        quickActionBtn("休眠", icon: "moon.fill", action: "sleep")
-                        quickActionBtn("重启", icon: "arrow.triangle.2.circlepath", action: "reboot")
-                        quickActionBtn("关机", icon: "power", action: "shutdown")
-                    }
-                    .buttonStyle(.borderless)
-
-                    if !endpoint.macAddress.isEmpty {
-                        Button {
-                            let ok = HostApiClient.sendWakeOnLan(macAddress: endpoint.macAddress)
-                            actionFeedback = ok ? "已发送 WOL 魔术包 -> \(endpoint.macAddress)" : "MAC 地址无效"
-                        } label: {
-                            Label("发送 Wake-on-LAN 远程开机", systemImage: "sunrise.fill")
-                        }
-                    }
-
-                    Button {
-                        showTerminal.toggle()
-                    } label: {
-                        Label("远程 PowerShell 终端", systemImage: "terminal")
-                    }
-
-                    if !actionFeedback.isEmpty {
-                        Text(actionFeedback)
-                            .font(.caption)
-                            .foregroundColor(NovaTheme.cyan)
-                    }
-                }
-
-                if showTerminal {
-                    Section("远程终端执行") {
-                        TextField("输入 PowerShell 命令", text: $terminalCmd)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button("执行命令") {
-                            Task {
-                                terminalOut = "执行中..."
-                                terminalOut = await HostApiClient.execRemoteCommand(on: endpoint, auth: endpoint.auth, command: terminalCmd)
-                            }
-                        }
-                        if !terminalOut.isEmpty {
-                            Text(terminalOut)
-                                .font(.caption.monospaced())
-                                .textSelection(.enabled)
-                        }
-                    }
-                }
-
-                if !quickApps.isEmpty {
-                    Section("快速启动（来自电脑端同步）") {
-                        ForEach(quickApps) { app in
-                            Button {
-                                Task {
-                                    let ok = await HostApiClient.runQuickLaunchApp(on: endpoint, auth: endpoint.auth, appId: app.id)
-                                    actionFeedback = ok ? "已在电脑启动「\(app.name)」" : "启动失败"
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        // Cinema Hero Card (224pt)
+                        ZStack {
+                            Win11WallpaperView(muted: !ep.isOnline)
+                            if let img = previewImg {
+                                GeometryReader { g in
+                                    Image(uiImage: img).resizable().scaledToFill()
+                                        .frame(width: g.size.width, height: g.size.height).clipped()
                                 }
-                            } label: {
+                            }
+                            VStack {
                                 HStack {
-                                    Text(app.iconEmoji)
-                                    Text(app.name)
                                     Spacer()
-                                    Text("启动").font(.caption).foregroundColor(NovaTheme.accent)
+                                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                                        Text("🖼 更换封面")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 11).padding(.vertical, 5)
+                                            .background(Capsule().fill(Color(red: 0.035, green: 0.051, blue: 0.086).opacity(0.65)).overlay(Capsule().stroke(Color.white.opacity(0.27), lineWidth: 0.8)))
+                                    }
+                                }
+                                .padding(12)
+                                Spacer()
+                                Button { store.connect(to: ep) } label: {
+                                    Text("⚡ 进入远程桌面  ·  2K 120Hz")
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 12)
+                                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(NovaTheme.primaryGradient).overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.32), lineWidth: 0.9)))
+                                }
+                                .padding(.horizontal, 16).padding(.top, 26).padding(.bottom, 16)
+                                .background(
+                                    LinearGradient(colors: [Color(red: 0.024, green: 0.031, blue: 0.055).opacity(0), Color(red: 0.027, green: 0.039, blue: 0.071).opacity(0.80), Color(red: 0.027, green: 0.039, blue: 0.071).opacity(0.95)], startPoint: .top, endPoint: .bottom)
+                                )
+                            }
+                        }
+                        .frame(height: 224)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .liquidGlassCard(cornerRadius: 22)
+                        .onTapGesture { store.connect(to: ep) }
+
+                        // 2x2 Bento Quick-Action Grid
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            bentoTile(icon: "folder.badge.gearshape", color: NovaTheme.accentLight, title: "文件传输", subtitle: "跨端不限速互传") {
+                                store.selectedTransferHost = ep
+                                store.detailHost = nil
+                                store.selectedTab = 3
+                            }
+                            bentoTile(icon: "play.display", color: NovaTheme.cyan, title: "极速串流", subtitle: "2K 120Hz 原画直连") {
+                                store.connect(to: ep)
+                            }
+                            bentoTile(icon: "terminal", color: NovaTheme.violet, title: "远程终端", subtitle: "PowerShell / CMD") {
+                                showTerminalDialog = true
+                            }
+                            bentoTile(icon: "shield.fill", color: NovaTheme.amber, title: "安全与电源", subtitle: "锁屏 · 解锁 · 唤醒") {
+                                showSecurityActions = true
+                            }
+                        }
+
+                        // 快速启动应用 Section (Dashed Box)
+                        Text("快速启动应用")
+                            .font(.system(size: 15.5, weight: .bold))
+                            .foregroundColor(NovaTheme.textPrimary(dark: dark))
+                            .padding(.top, 8)
+
+                        VStack(spacing: 8) {
+                            if quickApps.isEmpty {
+                                VStack(spacing: 8) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 20, weight: .semibold))
+                                        .foregroundColor(NovaTheme.textSecondary(dark: dark))
+                                        .frame(width: 46, height: 46)
+                                        .background(Circle().fill(NovaTheme.pillBg(dark: dark)))
+                                    Text("添加应用")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(NovaTheme.textSecondary(dark: dark))
+                                    Text("在电脑端 NovaLink 添加快速启动程序后自动同步到此")
+                                        .font(.caption2)
+                                        .foregroundColor(NovaTheme.textSecondary(dark: dark).opacity(0.8))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 26)
+                            } else {
+                                ForEach(quickApps) { app in
+                                    Button {
+                                        Task {
+                                            let ok = await HostApiClient.runQuickLaunchApp(on: ep, auth: ep.auth, appId: app.id)
+                                            showToast(ok ? "已在电脑启动「\(app.name)」" : "启动失败")
+                                        }
+                                    } label: {
+                                        HStack {
+                                            Text(app.iconEmoji).font(.title3)
+                                            Text(app.name).font(.subheadline.bold()).foregroundColor(NovaTheme.textPrimary(dark: dark))
+                                            Spacer()
+                                            Text("启动 ›").font(.caption.bold()).foregroundColor(NovaTheme.accent(dark: dark))
+                                        }
+                                        .padding(.horizontal, 12).padding(.vertical, 10)
+                                        .liquidGlassCard(cornerRadius: 12, isSubCard: true)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
+                        .padding(14)
+                        .frame(minHeight: 150)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(dark ? Color(red: 0.58, green: 0.64, blue: 0.72).opacity(0.24) : Color(red: 0.796, green: 0.835, blue: 0.882), style: StrokeStyle(lineWidth: 1.2, dash: [8, 6]))
+                        )
                     }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 32)
                 }
+            }
 
-                Section {
-                    Button(role: .destructive) {
-                        store.removeSavedHost(endpoint)
-                        dismiss()
-                    } label: {
-                        Label("移除该设备记录", systemImage: "trash")
+            if let msg = toastMsg {
+                VStack {
+                    Spacer()
+                    Text(msg).font(.caption.bold()).foregroundColor(.white)
+                        .padding(.horizontal, 16).padding(.vertical, 9)
+                        .background(Capsule().fill(Color.black.opacity(0.85)))
+                        .padding(.bottom, 24)
+                }
+            }
+        }
+        .task {
+            quickApps = await HostApiClient.fetchQuickLaunchApps(from: ep, auth: ep.auth)
+        }
+        .onChange(of: selectedPhoto) { item in
+            guard let item = item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) {
+                    if CoverImageStore.saveCover(img, for: ep.stableKey) {
+                        store.coverRevision += 1
+                        showToast("已更新设备封面")
                     }
                 }
             }
-            .navigationTitle(endpoint.hostName)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
+        }
+        .confirmationDialog("设备选项 · \(ep.displayTitle)", isPresented: $showMoreMenu) {
+            Button(ep.pinned ? "取消置顶" : "置顶常用") { store.togglePin(ep) }
+            Button("🔄 恢复默认封面") { CoverImageStore.removeCover(for: ep.stableKey); store.coverRevision += 1; showToast("已恢复默认封面") }
+            Button("⚡ 发送 Wake-on-LAN 远程开机") {
+                let ok = HostApiClient.sendWakeOnLan(macAddress: ep.macAddress)
+                showToast(ok ? "已发送 WOL 魔术包" : "请先在「编辑备注 / MAC」填写网卡 MAC")
             }
-            .task {
-                quickApps = await HostApiClient.fetchQuickLaunchApps(from: endpoint, auth: endpoint.auth)
+            Button("编辑备注名称 / 网卡 MAC") {
+                editName = ep.hostName; editMac = ep.macAddress; showEditAliasDialog = true
+            }
+            Button("进入文件传输") {
+                store.selectedTransferHost = ep; store.detailHost = nil; store.selectedTab = 3
+            }
+            Button("重新输入访问密码并连接") {
+                newAuthCode = ep.auth; showAuthDialog = true
+            }
+            Button("删除此历史记录", role: .destructive) { store.removeSavedHost(ep) }
+            Button("取消", role: .cancel) {}
+        }
+        .confirmationDialog("\(ep.displayTitle) · 安全与电源", isPresented: $showSecurityActions) {
+            Button("⚡ 远程开机 (Wake-on-LAN)") {
+                let ok = HostApiClient.sendWakeOnLan(macAddress: ep.macAddress)
+                showToast(ok ? "已发送 WOL 魔术包" : "未设置有效 MAC 地址")
+            }
+            Button("🔒 锁定电脑屏幕") { Task { let r = await HostApiClient.sendRemoteAction(to: ep, auth: ep.auth, action: "lock"); showToast(r.message) } }
+            Button("🔇 被控端静音") { Task { let r = await HostApiClient.sendRemoteAction(to: ep, auth: ep.auth, action: "mute"); showToast(r.message) } }
+            Button("🔊 恢复电脑声音") { Task { let r = await HostApiClient.sendRemoteAction(to: ep, auth: ep.auth, action: "unmute"); showToast(r.message) } }
+            Button("🙈 开启防窥黑屏") { Task { let r = await HostApiClient.sendRemoteAction(to: ep, auth: ep.auth, action: "privacy_on"); showToast(r.message) } }
+            Button("🔑 重新输入密码并连接") { newAuthCode = ep.auth; showAuthDialog = true }
+            Button("取消", role: .cancel) {}
+        }
+        .alert("远程终端 · \(ep.displayTitle)", isPresented: $showTerminalDialog) {
+            TextField("PowerShell / CMD 命令", text: $terminalCmd)
+            Button("取消", role: .cancel) {}
+            Button("执行") {
+                Task { terminalOutput = await HostApiClient.execRemoteCommand(on: ep, auth: ep.auth, command: terminalCmd) }
+            }
+        }
+        .alert("终端输出", isPresented: Binding(get: { terminalOutput != nil }, set: { if !$0 { terminalOutput = nil } })) {
+            Button("复制输出") { if let o = terminalOutput { UIPasteboard.general.string = o } }
+            Button("确定", role: .cancel) {}
+        } message: {
+            Text(terminalOutput ?? "")
+        }
+        .alert("编辑备注名称 / 网卡 MAC", isPresented: $showEditAliasDialog) {
+            TextField("设备名称", text: $editName)
+            TextField("网卡 MAC（如 AA:BB:CC:DD:EE:FF）", text: $editMac)
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                store.updateHostAliasAndMac(ep, name: editName, mac: editMac)
+                showToast("已保存设备信息")
+            }
+        }
+        .alert("重新输入访问密码", isPresented: $showAuthDialog) {
+            TextField("6 位连接密码", text: $newAuthCode)
+            Button("取消", role: .cancel) {}
+            Button("保存并连接") {
+                store.updateHostAuth(ep, newAuth: newAuthCode)
+                var updated = ep; updated.auth = newAuthCode
+                store.connect(to: updated)
             }
         }
     }
 
-    private func quickActionBtn(_ title: String, icon: String, action: String) -> some View {
-        Button {
-            Task {
-                let res = await HostApiClient.sendRemoteAction(to: endpoint, auth: endpoint.auth, action: action)
-                actionFeedback = res.message
+    private func bentoTile(icon: String, color: Color, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        let dark = (scheme == .dark)
+        return Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(color)
+                    .frame(width: 36, height: 36)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(color.opacity(dark ? 0.18 : 0.11)))
+                Text(title)
+                    .font(.system(size: 14.5, weight: .bold))
+                    .foregroundColor(NovaTheme.textPrimary(dark: dark))
+                    .padding(.top, 10)
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundColor(NovaTheme.textSecondary(dark: dark))
+                    .padding(.top, 3)
             }
-        } label: {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 16))
-                Text(title).font(.caption2)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.14)))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .liquidGlassCard(cornerRadius: 18)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func showToast(_ msg: String) {
+        toastMsg = msg
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            if toastMsg == msg { toastMsg = nil }
         }
     }
 }

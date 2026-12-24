@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 public enum AppConstants {
     public static let appVersion = "2.1.259a"
@@ -6,7 +7,31 @@ public enum AppConstants {
     public static let defaultUdpPort: Int = 47996
     public static let defaultRelayPort: Int = 47997
     public static let defaultCoordPort: Int = 47991
+    public static let defaultNativePort: Int = 47995
     public static let discoveryPort: Int = 47992
+
+    /// Computes exact phone/iPad physical landscape resolution (short side capped <= 1440, multiples of 8)
+    /// matching Android StreamActivity.detectPhoneLandscapeResolution() so PC virtual display has ZERO black bars.
+    @MainActor
+    public static func detectPhoneLandscapeResolution() -> (width: Int, height: Int) {
+        let nb = UIScreen.main.nativeBounds
+        let rw = max(Int(round(nb.width)), Int(round(nb.height)))
+        let rh = min(Int(round(nb.width)), Int(round(nb.height)))
+        guard rw > 0, rh > 0 else { return (2560, 1440) }
+        let aspect = Double(rw) / Double(max(1, rh))
+        let cappedH = min(rh, 1440)
+        let h = align8Height(cappedH)
+        let w = align8Width(Int(round(Double(h) * aspect)))
+        return (w, h)
+    }
+
+    public static func align8Width(_ v: Int) -> Int {
+        (max(640, v) / 8) * 8
+    }
+
+    public static func align8Height(_ v: Int) -> Int {
+        (max(480, v) / 8) * 8
+    }
 }
 
 public struct HostEndpoint: Identifiable, Codable, Hashable {
@@ -17,7 +42,10 @@ public struct HostEndpoint: Identifiable, Codable, Hashable {
     public var publicIpv6: String = ""
     public var stunIpv4: String = ""
     public var macAddress: String = ""
+    public var httpPort: Int = 47989
+    public var httpsPort: Int = 47984
     public var coordPort: Int = AppConstants.defaultCoordPort
+    public var nativePort: Int = AppConstants.defaultNativePort
     public var udpPort: Int = AppConstants.defaultUdpPort
     public var auth: String = ""
     public var customRelay: String = ""
@@ -34,7 +62,8 @@ public struct HostEndpoint: Identifiable, Codable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case hostName, deviceId, lanIp, publicIpv6, stunIpv4, macAddress
-        case coordPort, udpPort, auth, customRelay, isP2p, sunshineReady, pinned, lastConnectedMs
+        case httpPort, httpsPort, coordPort, nativePort, udpPort
+        case auth, customRelay, isP2p, sunshineReady, pinned, lastConnectedMs
     }
 
     public init(
@@ -44,7 +73,10 @@ public struct HostEndpoint: Identifiable, Codable, Hashable {
         publicIpv6: String = "",
         stunIpv4: String = "",
         macAddress: String = "",
+        httpPort: Int = 47989,
+        httpsPort: Int = 47984,
         coordPort: Int = AppConstants.defaultCoordPort,
+        nativePort: Int = AppConstants.defaultNativePort,
         udpPort: Int = AppConstants.defaultUdpPort,
         auth: String = "",
         customRelay: String = "",
@@ -59,7 +91,10 @@ public struct HostEndpoint: Identifiable, Codable, Hashable {
         self.publicIpv6 = publicIpv6
         self.stunIpv4 = stunIpv4
         self.macAddress = macAddress
+        self.httpPort = httpPort
+        self.httpsPort = httpsPort
         self.coordPort = coordPort
+        self.nativePort = nativePort
         self.udpPort = udpPort
         self.auth = auth
         self.customRelay = customRelay
@@ -92,10 +127,56 @@ public struct HostEndpoint: Identifiable, Codable, Hashable {
         if !publicIpv6.trimmingCharacters(in: .whitespaces).isEmpty { return publicIpv6.trimmingCharacters(in: .whitespaces) }
         return ""
     }
+
+    public var displayTitle: String {
+        let trimmed = hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return "电脑 \(formattedCode)"
+    }
+
+    public static func parseQrOrUrl(_ raw: String) -> HostEndpoint? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let comps = URLComponents(string: trimmed) else { return nil }
+        let scheme = (comps.scheme ?? "").lowercased()
+        guard ["moonshine", "moonshinelink", "http", "https"].contains(scheme) else { return nil }
+        let items = comps.queryItems ?? []
+        func q(_ keys: [String]) -> String {
+            for k in keys {
+                if let val = items.first(where: { $0.name.lowercased() == k.lowercased() })?.value, !val.isEmpty {
+                    return val
+                }
+            }
+            return ""
+        }
+
+        var ep = HostEndpoint()
+        ep.hostName = q(["name"]).isEmpty ? "Windows PC" : q(["name"])
+        ep.deviceId = q(["id"]).filter(\.isNumber)
+        var ip = q(["ip"])
+        if ip.isEmpty, let h = comps.host, h.lowercased() != "connect" {
+            ip = h
+        }
+        ep.lanIp = ip
+        ep.publicIpv6 = q(["ipv6"])
+        ep.auth = q(["auth", "pass", "token"])
+        ep.macAddress = q(["mac"])
+        ep.customRelay = q(["r", "relay"])
+        if let v = Int(q(["hp"])), v > 0 { ep.httpPort = v }
+        if let v = Int(q(["hsp"])), v > 0 { ep.httpsPort = v }
+        if let v = Int(q(["cp", "coordPort"])), v > 0 { ep.coordPort = v }
+        if let v = Int(q(["np", "nativePort"])), v > 0 { ep.nativePort = v }
+        if let v = Int(q(["up", "udpPort"])), v > 0 { ep.udpPort = v }
+
+        guard !ep.lanIp.isEmpty || ep.deviceId.count == 9 || !ep.publicIpv6.isEmpty else { return nil }
+        return ep
+    }
 }
 
+/// Exact 4 Android Quality Tiers (0=原画, 1=高清, 2=清晰, 3=流畅), preserving phone native aspect ratio.
 public struct QualityPreset: Identifiable, Hashable {
     public let id: Int
+    public let shortTitle: String
     public let title: String
     public let subtitle: String
     public let width: Int
@@ -103,29 +184,160 @@ public struct QualityPreset: Identifiable, Hashable {
     public let fps: Int
     public let bitrateKbps: Int
 
-    public static let all: [QualityPreset] = [
-        QualityPreset(id: 0, title: "2K 120Hz 原画高刷", subtitle: "2560×1440 · 120 FPS · 45 Mbps", width: 2560, height: 1440, fps: 120, bitrateKbps: 45_000),
-        QualityPreset(id: 1, title: "2K 60Hz 极清流畅", subtitle: "2560×1440 · 60 FPS · 32 Mbps", width: 2560, height: 1440, fps: 60, bitrateKbps: 32_000),
-        QualityPreset(id: 2, title: "1080P 120Hz 电竞", subtitle: "1920×1080 · 120 FPS · 28 Mbps", width: 1920, height: 1080, fps: 120, bitrateKbps: 28_000),
-        QualityPreset(id: 3, title: "1080P 60Hz 均衡", subtitle: "1920×1080 · 60 FPS · 16 Mbps", width: 1920, height: 1080, fps: 60, bitrateKbps: 16_000),
-        QualityPreset(id: 4, title: "720P 60Hz 5G省流", subtitle: "1280×720 · 60 FPS · 8 Mbps", width: 1280, height: 720, fps: 60, bitrateKbps: 8_000)
-    ]
+    public static func all(phoneW: Int, phoneH: Int) -> [QualityPreset] {
+        let aspect = Double(max(640, phoneW)) / Double(max(480, phoneH))
+        let h1 = AppConstants.align8Height(min(phoneH, 1080))
+        let w1 = AppConstants.align8Width(Int(round(Double(h1) * aspect)))
+        let h2 = AppConstants.align8Height(min(phoneH, 808))
+        let w2 = AppConstants.align8Width(Int(round(Double(h2) * aspect)))
+        let h3 = AppConstants.align8Height(min(phoneH, 600))
+        let w3 = AppConstants.align8Width(Int(round(Double(h3) * aspect)))
+        return [
+            QualityPreset(id: 0, shortTitle: "原画", title: "原画 2K 120Hz（满屏原生高刷）", subtitle: "原生满屏", width: phoneW, height: phoneH, fps: 120, bitrateKbps: 45_000),
+            QualityPreset(id: 1, shortTitle: "高清", title: "高清 1080P 120Hz", subtitle: "1080P满屏", width: w1, height: h1, fps: 120, bitrateKbps: 30_000),
+            QualityPreset(id: 2, shortTitle: "清晰", title: "清晰 90Hz（均衡省流）", subtitle: "省流满屏", width: w2, height: h2, fps: 90, bitrateKbps: 18_000),
+            QualityPreset(id: 3, shortTitle: "流畅", title: "流畅 60Hz（弱网极速低延迟）", subtitle: "弱网低延迟", width: w3, height: h3, fps: 60, bitrateKbps: 10_000)
+        ]
+    }
 
-    public static func forIndex(_ idx: Int) -> QualityPreset {
-        if idx >= 0 && idx < all.count { return all[idx] }
-        return all[0]
+    public static func forIndex(_ idx: Int, phoneW: Int, phoneH: Int) -> QualityPreset {
+        let list = all(phoneW: phoneW, phoneH: phoneH)
+        if idx >= 0 && idx < list.count { return list[idx] }
+        return list[0]
     }
 }
 
-public enum TouchControlMode: String, Codable, CaseIterable, Identifiable {
-    case trackpad = "trackpad"
-    case direct = "direct"
+public enum TouchControlMode: Int, Codable, CaseIterable, Identifiable {
+    case trackpad = 1
+    case nativeTouch = 2
+
+    public var id: Int { rawValue }
+    public var shortTitle: String {
+        switch self {
+        case .trackpad: return "触控板"
+        case .nativeTouch: return "原生多点"
+        }
+    }
+    public var title: String {
+        switch self {
+        case .trackpad: return "触控板（单指滑控指针 / 双指滚轮与右键）"
+        case .nativeTouch: return "原生多点（Windows 触屏直触）"
+        }
+    }
+}
+
+/// Exact Android Video Scale Modes (default 0 = SCALE_STRETCH_FILL = zero black bars!)
+public enum VideoScaleMode: Int, Codable, CaseIterable, Identifiable {
+    case stretchFill = 0
+    case cropFill = 1
+    case aspectFit = 2
+
+    public var id: Int { rawValue }
+    public var title: String {
+        switch self {
+        case .stretchFill: return "全屏铺满（无黑边）"
+        case .cropFill: return "裁剪满屏（等比无拉伸）"
+        case .aspectFit: return "等比适配（完整画面）"
+        }
+    }
+    public var shortTitle: String {
+        switch self {
+        case .stretchFill: return "全屏铺满"
+        case .cropFill: return "裁剪满屏"
+        case .aspectFit: return "等比适配"
+        }
+    }
+}
+
+public enum ToolbarHideMode: Int, Codable, CaseIterable, Identifiable {
+    case never = 0
+    case fade3s = 1
+    case edgeHandle = 2
+
+    public var id: Int { rawValue }
+    public var title: String {
+        switch self {
+        case .never: return "悬浮开关（常亮显示）"
+        case .fade3s: return "悬浮开关（3 秒淡出半透明）"
+        case .edgeHandle: return "极简边缘小条"
+        }
+    }
+}
+
+public enum WallLayoutMode: String, Codable, CaseIterable, Identifiable {
+    case single = "single"
+    case grid2 = "grid2"
+    case list = "list"
 
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .trackpad: return "精密触控板模式（推荐）"
-        case .direct: return "直接触控点击模式"
+        case .single: return "单列大图"
+        case .grid2: return "双列网格"
+        case .list: return "紧凑列表"
+        }
+    }
+}
+
+public enum WallQualityMode: String, Codable, CaseIterable, Identifiable {
+    case low = "low"
+    case standard = "standard"
+    case high = "high"
+    case ultra = "ultra"
+
+    public var id: String { rawValue }
+    public var shortTitle: String {
+        switch self {
+        case .low: return "流畅 360P"
+        case .standard: return "标清 540P"
+        case .high: return "高清 720P"
+        case .ultra: return "超清 1080P"
+        }
+    }
+    public var detailTitle: String {
+        switch self {
+        case .low: return "流畅 360P · 极省流量"
+        case .standard: return "标清 540P · 均衡推荐"
+        case .high: return "高清 720P · 文字锐利"
+        case .ultra: return "超清 1080P · 影院原画"
+        }
+    }
+    public var resTag: String {
+        switch self {
+        case .low: return "360P"
+        case .standard: return "540P"
+        case .high: return "720P"
+        case .ultra: return "1080P"
+        }
+    }
+}
+
+/// Complete Windows 10/11 Precision Trackpad Config matching WindowsTrackpadEngine.java 1:1.
+public struct TrackpadConfig: Codable, Equatable {
+    public var cursorSpeed: Double = 1.5
+    public var pointerAcceleration: Bool = true
+    public var singleFingerTap: Bool = true
+    public var twoFingerRightClick: Bool = true
+    public var dragMode: Int = 1 // 0=Off, 1=DoubleTapDrag, 2=LongPressDrag
+    public var dragLock: Bool = true
+    public var bottomRightClick: Bool = true
+    public var twoFingerScroll: Bool = true
+    public var naturalScroll: Bool = true
+    public var scrollInertia: Bool = true
+    public var pinchZoom: Bool = true
+    public var threeFingerSwipe: Int = 1 // 0=None, 1=SwitchApps, 2=SwitchDesktops, 3=MediaVol
+    public var threeFingerTap: Int = 1   // 0=None, 1=Search(Win+S), 2=MiddleClick, 3=PlayPause
+    public var fourFingerSwipe: Int = 2  // 0=None, 1=SwitchApps, 2=SwitchDesktops, 3=MediaVol
+    public var fourFingerTap: Int = 4    // 0=None, 2=MiddleClick, 3=PlayPause, 4=Notifications(Win+N), 5=QuickSettings(Win+A)
+    public var gestureHudEnabled: Bool = true
+
+    public init() {}
+
+    public var dragModeLabel: String {
+        switch dragMode {
+        case 1: return "双击拖拽"
+        case 2: return "长按拖拽"
+        default: return "关闭拖拽"
         }
     }
 }
@@ -136,6 +348,15 @@ public struct RemoteSharedFile: Identifiable, Hashable {
     public let size: Int64
     public let sizeText: String
     public let timestamp: String
+
+    public var emojiBadge: String {
+        let lower = name.lowercased()
+        if [".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".bmp"].contains(where: { lower.hasSuffix($0) }) { return "🖼" }
+        if [".mp4", ".mov", ".mkv", ".avi", ".webm"].contains(where: { lower.hasSuffix($0) }) { return "🎬" }
+        if [".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg"].contains(where: { lower.hasSuffix($0) }) { return "🎵" }
+        if [".zip", ".rar", ".7z", ".tar", ".gz", ".apk", ".ipa", ".exe"].contains(where: { lower.hasSuffix($0) }) { return "📦" }
+        return "📄"
+    }
 }
 
 public struct QuickLaunchApp: Identifiable, Hashable {
@@ -144,136 +365,7 @@ public struct QuickLaunchApp: Identifiable, Hashable {
     public let iconEmoji: String
 }
 
-// MARK: - Customizable Virtual Game / PC Control Buttons
-
-public enum VirtualButtonKind: String, Codable, CaseIterable, Identifiable {
-    case key = "key"
-    case mouseLeft = "mouse_left"
-    case mouseRight = "mouse_right"
-    case joystickWASD = "joystick_wasd"
-    case combo = "combo"
-
-    public var id: String { rawValue }
-    public var displayName: String {
-        switch self {
-        case .key: return "键盘按键"
-        case .mouseLeft: return "鼠标左键"
-        case .mouseRight: return "鼠标右键"
-        case .joystickWASD: return "WASD 虚拟摇杆"
-        case .combo: return "组合快捷键"
-        }
-    }
-}
-
-public struct VirtualButtonItem: Identifiable, Codable, Hashable {
-    public var id: String = UUID().uuidString
-    public var label: String
-    public var kind: VirtualButtonKind
-    public var vkCodes: [UInt16] // Windows VK codes
-    public var normX: Double     // 0.0 ... 1.0
-    public var normY: Double     // 0.0 ... 1.0
-    public var size: Double      // diameter in pt (44...140)
-    public var colorHex: String  // e.g. "#38BDF8"
-    public var toggleMode: Bool = false
-
-    public init(
-        id: String = UUID().uuidString,
-        label: String,
-        kind: VirtualButtonKind,
-        vkCodes: [UInt16] = [],
-        normX: Double,
-        normY: Double,
-        size: Double = 56,
-        colorHex: String = "#38BDF8",
-        toggleMode: Bool = false
-    ) {
-        self.id = id
-        self.label = label
-        self.kind = kind
-        self.vkCodes = vkCodes
-        self.normX = normX
-        self.normY = normY
-        self.size = size
-        self.colorHex = colorHex
-        self.toggleMode = toggleMode
-    }
-}
-
-public struct VirtualButtonScheme: Identifiable, Codable, Hashable {
-    public var id: String
-    public var name: String
-    public var builtIn: Bool
-    public var items: [VirtualButtonItem]
-
-    public static func defaultSchemes() -> [VirtualButtonScheme] {
-        [
-            VirtualButtonScheme(
-                id: "preset_fps",
-                name: "FPS 端游键鼠（WASD + 射击）",
-                builtIn: true,
-                items: [
-                    VirtualButtonItem(label: "WASD", kind: .joystickWASD, vkCodes: [0x57, 0x41, 0x53, 0x44], normX: 0.14, normY: 0.72, size: 128, colorHex: "#38BDF8"),
-                    VirtualButtonItem(label: "开火", kind: .mouseLeft, vkCodes: [], normX: 0.87, normY: 0.68, size: 70, colorHex: "#EF4444"),
-                    VirtualButtonItem(label: "开镜", kind: .mouseRight, vkCodes: [], normX: 0.89, normY: 0.44, size: 58, colorHex: "#F59E0B"),
-                    VirtualButtonItem(label: "跳", kind: .key, vkCodes: [0x20], normX: 0.76, normY: 0.79, size: 56, colorHex: "#10B981"),
-                    VirtualButtonItem(label: "蹲", kind: .key, vkCodes: [0x43], normX: 0.67, normY: 0.83, size: 52, colorHex: "#A855F7"),
-                    VirtualButtonItem(label: "换弹", kind: .key, vkCodes: [0x52], normX: 0.77, normY: 0.56, size: 52, colorHex: "#38BDF8"),
-                    VirtualButtonItem(label: "互动", kind: .key, vkCodes: [0x46], normX: 0.68, normY: 0.64, size: 50, colorHex: "#38BDF8"),
-                    VirtualButtonItem(label: "冲刺", kind: .key, vkCodes: [0x10], normX: 0.14, normY: 0.42, size: 50, colorHex: "#10B981", toggleMode: true),
-                    VirtualButtonItem(label: "背包", kind: .key, vkCodes: [0x09], normX: 0.25, normY: 0.86, size: 48, colorHex: "#94A3B8"),
-                    VirtualButtonItem(label: "Esc", kind: .key, vkCodes: [0x1B], normX: 0.08, normY: 0.16, size: 46, colorHex: "#94A3B8")
-                ]
-            ),
-            VirtualButtonScheme(
-                id: "preset_rpg",
-                name: "动作 RPG / 原神（WASD + 技能）",
-                builtIn: true,
-                items: [
-                    VirtualButtonItem(label: "WASD", kind: .joystickWASD, vkCodes: [0x57, 0x41, 0x53, 0x44], normX: 0.14, normY: 0.72, size: 128, colorHex: "#38BDF8"),
-                    VirtualButtonItem(label: "普攻", kind: .mouseLeft, vkCodes: [], normX: 0.87, normY: 0.72, size: 68, colorHex: "#EF4444"),
-                    VirtualButtonItem(label: "闪避", kind: .mouseRight, vkCodes: [], normX: 0.77, normY: 0.83, size: 56, colorHex: "#F59E0B"),
-                    VirtualButtonItem(label: "E 技", kind: .key, vkCodes: [0x45], normX: 0.76, normY: 0.62, size: 56, colorHex: "#38BDF8"),
-                    VirtualButtonItem(label: "Q 大", kind: .key, vkCodes: [0x51], normX: 0.88, normY: 0.47, size: 60, colorHex: "#A855F7"),
-                    VirtualButtonItem(label: "跳", kind: .key, vkCodes: [0x20], normX: 0.67, normY: 0.80, size: 52, colorHex: "#10B981"),
-                    VirtualButtonItem(label: "1", kind: .key, vkCodes: [0x31], normX: 0.92, normY: 0.22, size: 44, colorHex: "#94A3B8"),
-                    VirtualButtonItem(label: "2", kind: .key, vkCodes: [0x32], normX: 0.84, normY: 0.22, size: 44, colorHex: "#94A3B8"),
-                    VirtualButtonItem(label: "3", kind: .key, vkCodes: [0x33], normX: 0.76, normY: 0.22, size: 44, colorHex: "#94A3B8"),
-                    VirtualButtonItem(label: "F", kind: .key, vkCodes: [0x46], normX: 0.66, normY: 0.58, size: 48, colorHex: "#10B981")
-                ]
-            ),
-            VirtualButtonScheme(
-                id: "preset_office",
-                name: "桌面办公快捷按钮",
-                builtIn: true,
-                items: [
-                    VirtualButtonItem(label: "左键", kind: .mouseLeft, vkCodes: [], normX: 0.88, normY: 0.74, size: 62, colorHex: "#38BDF8"),
-                    VirtualButtonItem(label: "右键", kind: .mouseRight, vkCodes: [], normX: 0.78, normY: 0.74, size: 58, colorHex: "#F59E0B"),
-                    VirtualButtonItem(label: "复制", kind: .combo, vkCodes: [0x11, 0x43], normX: 0.12, normY: 0.76, size: 52, colorHex: "#10B981"),
-                    VirtualButtonItem(label: "粘贴", kind: .combo, vkCodes: [0x11, 0x56], normX: 0.22, normY: 0.76, size: 52, colorHex: "#10B981"),
-                    VirtualButtonItem(label: "撤销", kind: .combo, vkCodes: [0x11, 0x5A], normX: 0.12, normY: 0.60, size: 52, colorHex: "#A855F7"),
-                    VirtualButtonItem(label: "切窗", kind: .combo, vkCodes: [0x12, 0x09], normX: 0.22, normY: 0.60, size: 52, colorHex: "#38BDF8"),
-                    VirtualButtonItem(label: "回车", kind: .key, vkCodes: [0x0D], normX: 0.88, normY: 0.56, size: 54, colorHex: "#38BDF8"),
-                    VirtualButtonItem(label: "Esc", kind: .key, vkCodes: [0x1B], normX: 0.08, normY: 0.18, size: 48, colorHex: "#94A3B8")
-                ]
-            )
-        ]
-    }
-}
-
-public enum WinVK {
-    public static let commonKeys: [(name: String, code: UInt16)] = [
-        ("W", 0x57), ("A", 0x41), ("S", 0x53), ("D", 0x44),
-        ("Q", 0x51), ("E", 0x45), ("R", 0x52), ("F", 0x46),
-        ("G", 0x47), ("C", 0x43), ("V", 0x56), ("X", 0x58),
-        ("Z", 0x5A), ("B", 0x42), ("M", 0x4D), ("I", 0x49),
-        ("1", 0x31), ("2", 0x32), ("3", 0x33), ("4", 0x34), ("5", 0x35),
-        ("Space", 0x20), ("Shift", 0x10), ("Ctrl", 0x11), ("Alt", 0x12),
-        ("Tab", 0x09), ("Enter", 0x0D), ("Esc", 0x1B), ("Back", 0x08),
-        ("Win", 0x5B), ("F1", 0x70), ("F2", 0x71), ("F3", 0x72), ("F4", 0x73), ("F5", 0x74),
-        ("↑", 0x26), ("↓", 0x28), ("←", 0x25), ("→", 0x27)
-    ]
-
-    public static func name(for code: UInt16) -> String {
-        commonKeys.first(where: { $0.code == code })?.name ?? String(format: "0x%02X", code)
-    }
+public struct TransferLogEntry: Identifiable, Hashable {
+    public let id = UUID().uuidString
+    public let text: String
 }

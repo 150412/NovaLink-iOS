@@ -25,10 +25,23 @@ jobs:
             cd ios
           fi
           xcodebuild -version
+
+          # Fast-path: download official prebuilt universal xcodegen binary (~3s instead of 9m brew compile!)
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            mkdir -p /tmp/xg
+            if curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o /tmp/xg/xcodegen.zip; then
+              unzip -qo /tmp/xg/xcodegen.zip -d /tmp/xg
+              XCODEGEN_BIN="/tmp/xg/xcodegen/bin/xcodegen"
+              chmod +x "$XCODEGEN_BIN"
+            else
+              brew install xcodegen
+              XCODEGEN_BIN="$(command -v xcodegen)"
+            fi
+          else
+            XCODEGEN_BIN="$(command -v xcodegen)"
           fi
-          xcodegen generate --spec project.yml
+
+          "$XCODEGEN_BIN" generate --spec project.yml
           xcodebuild \
             -project NovaLink.xcodeproj \
             -scheme NovaLink \

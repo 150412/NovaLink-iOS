@@ -46,6 +46,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>用于扫描电脑端 NovaLink 二维码实现一键配对与直连</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于将远程电脑截屏直接保存到相册</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于自动发现局域网内的 NovaLink 电脑工作站并建立 120Hz 超低延迟 UDP 远控与文件传输通道</string>
 	<key>UIApplicationSceneManifest</key>

@@ -34,9 +34,14 @@ targets:
         INFOPLIST_FILE: NovaLink/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lz"
     frameworks:
       - sdk: AVFoundation.framework
       - sdk: CoreMedia.framework
       - sdk: VideoToolbox.framework
       - sdk: CryptoKit.framework
       - sdk: UniformTypeIdentifiers.framework
+      - sdk: Network.framework
+      - sdk: PhotosUI.framework

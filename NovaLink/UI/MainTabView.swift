@@ -1,44 +1,93 @@
 import SwiftUI
 
+/// 1:1 SwiftUI port of Android MainActivity's 5-tab shell with Floating Liquid Glass Capsule Navigation Dock
+/// (设备 / 屏幕墙 / 直连 / 文件 / 设置) + slide-in Device Detail Overlay + Fullscreen StreamSessionView.
 public struct MainTabView: View {
     @EnvironmentObject private var store: AppStore
-    @State private var selectedTab: Int = 0
+    @Environment(\.colorScheme) private var scheme
+
+    private let tabs: [(title: String, icon: String)] = [
+        ("设备", "macbook.and.iphone"),
+        ("屏幕墙", "square.grid.2x2"),
+        ("直连", "cloud"),
+        ("文件", "folder.badge.gearshape"),
+        ("设置", "person.crop.circle.badge.checkmark")
+    ]
 
     public init() {}
 
     public var body: some View {
-        TabView(selection: $selectedTab) {
-            DevicesTabView()
-                .tabItem {
-                    Label("设备", systemImage: "desktopcomputer")
-                }
-                .tag(0)
+        let dark = (scheme == .dark)
+        ZStack(alignment: .bottom) {
+            AmbientBackground()
 
-            ScreenWallTabView(isActiveTab: selectedTab == 1)
-                .tabItem {
-                    Label("屏幕墙", systemImage: "square.grid.2x2")
+            // Active Tab Content (scrolls smoothly behind the floating glass dock!)
+            Group {
+                switch store.selectedTab {
+                case 0: DevicesTabView()
+                case 1: ScreenWallTabView()
+                case 2: DirectConnectTabView()
+                case 3: FileTransferTabView()
+                default: SettingsTabView()
                 }
-                .tag(1)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity)
 
-            DirectConnectTabView()
-                .tabItem {
-                    Label("直连", systemImage: "bolt.horizontal.circle")
+            // Floating Liquid-Glass Capsule Navigation Dock (1:1 Android radius 30pt)
+            HStack(spacing: 2) {
+                ForEach(0..<tabs.count, id: \.self) { idx in
+                    let active = (store.selectedTab == idx)
+                    Button {
+                        withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.21)) {
+                            store.selectedTab = idx
+                        }
+                        store.syncScreenWall()
+                    } label: {
+                        VStack(spacing: 2.5) {
+                            ZStack {
+                                if active {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(NovaTheme.primaryGradient)
+                                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.32), lineWidth: 0.9))
+                                        .frame(width: 38, height: 24)
+                                } else {
+                                    Color.clear.frame(width: 38, height: 24)
+                                }
+                                Image(systemName: tabs[idx].icon)
+                                    .font(.system(size: 14.5, weight: .semibold))
+                                    .foregroundColor(active ? .white : NovaTheme.textSecondary(dark: dark))
+                            }
+                            Text(tabs[idx].title)
+                                .font(.system(size: 9.8, weight: active ? .bold : .regular))
+                                .foregroundColor(active ? (dark ? Color(red: 0.97, green: 0.98, blue: 0.99) : NovaTheme.accentLight) : NovaTheme.textSecondary(dark: dark))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            active
+                                ? RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .fill(NovaTheme.accentSoft(dark: dark))
+                                : nil
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
-                .tag(2)
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 5.5)
+            .liquidGlassCard(cornerRadius: 30, isNavBar: true)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
 
-            FileTransferTabView()
-                .tabItem {
-                    Label("文件", systemImage: "folder.badge.gearshape")
-                }
-                .tag(3)
-
-            SettingsTabView()
-                .tabItem {
-                    Label("设置", systemImage: "gearshape")
-                }
-                .tag(4)
+            // Full-Screen Slide-In Device Detail Overlay (1:1 Android detailOverlay)
+            if let ep = store.detailHost {
+                DeviceDetailOverlayView(endpoint: ep)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(20)
+            }
         }
-        .tint(NovaTheme.accent)
         .task {
             await store.scanLan()
         }
