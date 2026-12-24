@@ -1,4 +1,4 @@
-name: NovaLink iOS IPA Build
+name: NovaLink iOS IPA Build (ARM64)
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,7 +26,6 @@ jobs:
           fi
           xcodebuild -version
 
-          # Fast-path: download official prebuilt universal xcodegen binary (~3s instead of 9m brew compile!)
           if ! command -v xcodegen >/dev/null 2>&1; then
             mkdir -p /tmp/xg
             if curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o /tmp/xg/xcodegen.zip; then
