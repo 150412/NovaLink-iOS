@@ -9,12 +9,14 @@ import VideoToolbox
 /// AVSampleBufferDisplayLayer for zero-copy Metal/VideoToolbox hardware decoding!
 public final class HardwareVideoDecoder {
     public private(set) var isHevc: Bool = true
+    public var onRequestKeyframe: (() -> Void)?
     private weak var displayLayer: AVSampleBufferDisplayLayer?
     private var formatDesc: CMVideoFormatDescription?
 
     private var cachedVps: Data?
     private var cachedSps: Data?
     private var cachedPps: Data?
+    private var needsSyncFrame: Bool = true
     private let lock = NSLock()
 
     public init(displayLayer: AVSampleBufferDisplayLayer) {
@@ -28,11 +30,21 @@ public final class HardwareVideoDecoder {
         cachedVps = nil
         cachedSps = nil
         cachedPps = nil
+        needsSyncFrame = true
         lock.unlock()
 
         DispatchQueue.main.async { [weak self] in
             self?.displayLayer?.flush()
         }
+    }
+
+    private static func trimTrailingZeroPadding(_ nalu: Data) -> Data {
+        var end = nalu.endIndex
+        let minEnd = nalu.index(after: nalu.startIndex)
+        while end > minEnd && nalu[nalu.index(before: end)] == 0 {
+            end = nalu.index(before: end)
+        }
+        return end == nalu.endIndex ? nalu : Data(nalu[nalu.startIndex..<end])
     }
 
     public func decodeAnnexBFrame(_ annexB: Data, ptsUs: Int64, isKey: Bool) {
@@ -51,12 +63,15 @@ public final class HardwareVideoDecoder {
                 let nalType = (firstByte >> 1) & 0x3F
                 switch nalType {
                 case 32: // VPS
-                    if cachedVps != nalu { cachedVps = nalu; paramsUpdated = true }
+                    let clean = Self.trimTrailingZeroPadding(nalu)
+                    if cachedVps != clean { cachedVps = clean; paramsUpdated = true }
                 case 33: // SPS
-                    if cachedSps != nalu { cachedSps = nalu; paramsUpdated = true }
+                    let clean = Self.trimTrailingZeroPadding(nalu)
+                    if cachedSps != clean { cachedSps = clean; paramsUpdated = true }
                 case 34: // PPS
-                    if cachedPps != nalu { cachedPps = nalu; paramsUpdated = true }
-                case 39, 40: // SEI
+                    let clean = Self.trimTrailingZeroPadding(nalu)
+                    if cachedPps != clean { cachedPps = clean; paramsUpdated = true }
+                case 35, 38, 39, 40: // AUD, Filler, Prefix/Suffix SEI
                     break
                 default:
                     sliceNalus.append(nalu)
@@ -65,10 +80,12 @@ public final class HardwareVideoDecoder {
                 let nalType = firstByte & 0x1F
                 switch nalType {
                 case 7: // SPS
-                    if cachedSps != nalu { cachedSps = nalu; paramsUpdated = true }
+                    let clean = Self.trimTrailingZeroPadding(nalu)
+                    if cachedSps != clean { cachedSps = clean; paramsUpdated = true }
                 case 8: // PPS
-                    if cachedPps != nalu { cachedPps = nalu; paramsUpdated = true }
-                case 6: // SEI
+                    let clean = Self.trimTrailingZeroPadding(nalu)
+                    if cachedPps != clean { cachedPps = clean; paramsUpdated = true }
+                case 6, 9, 12: // SEI, AUD, Filler
                     break
                 default:
                     sliceNalus.append(nalu)
@@ -79,10 +96,17 @@ public final class HardwareVideoDecoder {
         if paramsUpdated || formatDesc == nil {
             rebuildFormatDescriptionLocked(hevc: hevc)
         }
-        guard let fmt = formatDesc, !sliceNalus.isEmpty else {
+        if needsSyncFrame && !isKey {
             lock.unlock()
+            onRequestKeyframe?()
             return
         }
+        guard let fmt = formatDesc, !sliceNalus.isEmpty else {
+            lock.unlock()
+            if !isKey { onRequestKeyframe?() }
+            return
+        }
+        if isKey { needsSyncFrame = false }
         lock.unlock()
 
         // Convert slices to 4-byte Big-Endian length-prefixed AVCC / HVCC block
@@ -220,15 +244,28 @@ public final class HardwareVideoDecoder {
         }
 
         DispatchQueue.main.async { [weak self] in
-            guard let layer = self?.displayLayer else { return }
+            guard let self = self, let layer = self.displayLayer else { return }
             if layer.status == .failed {
                 layer.flush()
+                if !isKey {
+                    self.lock.lock()
+                    self.needsSyncFrame = true
+                    self.lock.unlock()
+                    self.onRequestKeyframe?()
+                    return
+                }
             }
             if layer.isReadyForMoreMediaData {
                 layer.enqueue(sb)
             } else if isKey {
                 layer.flush()
                 layer.enqueue(sb)
+            } else {
+                // Dropping a P-frame breaks reference chain on 5-min GOP; gate until next fast IDR!
+                self.lock.lock()
+                self.needsSyncFrame = true
+                self.lock.unlock()
+                self.onRequestKeyframe?()
             }
         }
     }

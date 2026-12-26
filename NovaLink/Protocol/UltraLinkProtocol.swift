@@ -223,8 +223,12 @@ public enum StunHelper {
             && data[s + 6] == 0xA4 && data[s + 7] == 0x42
     }
 
-    public static func parseMappedAddress(_ data: Data) -> (ip: String, port: UInt16)? {
+    public static func parseMappedAddress(_ data: Data, expectedTxId: Data? = nil) -> (ip: String, port: UInt16)? {
         guard isStunResponse(data) else { return nil }
+        if let expected = expectedTxId, expected.count == 12 {
+            let rxTx = Data(data[(data.startIndex + 8)..<(data.startIndex + 20)])
+            if rxTx != expected { return nil }
+        }
         let msgLen = Int(UltraLinkProtocol.readUInt16BE(data, at: 2))
         let end = min(data.count, 20 + msgLen)
         var idx = 20
@@ -394,7 +398,7 @@ public final class ReliableUdpChannel {
         var sackMask: UInt32 = 0
 
         rxLock.lock()
-        if seq >= nextRxSeq && rxBuf[seq] == nil {
+        if seq >= nextRxSeq && (seq &- nextRxSeq) < 512 && rxBuf.count < 512 && rxBuf[seq] == nil {
             let start = pkt.startIndex + 19
             let body = len > 0 ? Data(pkt[start..<(start + len)]) : Data()
             rxBuf[seq] = InFragment(msgType: msgType, fragIdx: fragIdx, fragTotal: fragTotal, payload: body)

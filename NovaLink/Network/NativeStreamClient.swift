@@ -124,6 +124,17 @@ public final class NativeStreamClient {
 
     public init() {}
 
+    deinit {
+        stop()
+    }
+
+    public var currentAuthToken: String {
+        stateLock.lock()
+        let t = authToken
+        stateLock.unlock()
+        return t
+    }
+
     public var isConnected: Bool {
         stateLock.lock()
         let v = connected && !closed
@@ -206,6 +217,9 @@ public final class NativeStreamClient {
             }
 
             let decoder = HardwareVideoDecoder(displayLayer: displayLayer)
+            decoder.onRequestKeyframe = { [weak self] in
+                self?.requestFastIdrThrottled()
+            }
             let audio = AudioStreamPlayer()
 
             stateLock.lock()
@@ -611,8 +625,9 @@ public final class NativeStreamClient {
 
             case UltraLinkProtocol.magicAudio:
                 if audOn, pkt.count > 21 {
+                    let aSeq = UltraLinkProtocol.readUInt32BE(pkt, at: 8)
                     let payload = Data(pkt[(pkt.startIndex + 20)...])
-                    audPlayer?.enqueueAudioPayload(payload)
+                    audPlayer?.enqueueAudioPayload(payload, seq: aSeq)
                 }
 
             case UltraLinkProtocol.magicVideo:
@@ -804,14 +819,18 @@ public final class NativeStreamClient {
         }
     }
 
-    public func sendMousePosition(x: Int16, y: Int16, refW: Int16, refH: Int16) {
+    public func sendMousePosition(x: Int16, y: Int16, refW: Int16, refH: Int16, reliable: Bool = false) {
         var p = Data(capacity: 9)
         p.append(UltraLinkProtocol.inAbsMouse)
         UltraLinkProtocol.appendInt16BE(&p, x)
         UltraLinkProtocol.appendInt16BE(&p, y)
         UltraLinkProtocol.appendInt16BE(&p, refW)
         UltraLinkProtocol.appendInt16BE(&p, refH)
-        sendUnreliableInput(p)
+        if reliable {
+            sendReliableInput(p)
+        } else {
+            sendUnreliableInput(p)
+        }
     }
 
     public func sendMouseMove(dx: Int16, dy: Int16) {
@@ -934,8 +953,10 @@ public final class NativeStreamClient {
         welcomeSem.signal()
         for s in sems { s.signal() }
         rel?.sendMessage(type: UltraLinkProtocol.msgClose, payload: Data())
-        sess?.close()
         dec?.flush()
-        aud?.stop()
+        aud?.stop(deactivateSession: true)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.04) {
+            sess?.close()
+        }
     }
 }

@@ -64,9 +64,18 @@ public final class PosixUdpSocket {
             } else {
                 addr.sin6_addr = in6addr_any
             }
-            let bindRc = withUnsafePointer(to: &addr) {
+            var bindRc = withUnsafePointer(to: &addr) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                     Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+                }
+            }
+            if bindRc != 0 && bindAddress != nil {
+                // Fallback to wildcard in6addr_any if specific temporary/deprecated IPv6 address rejected bind()
+                addr.sin6_addr = in6addr_any
+                bindRc = withUnsafePointer(to: &addr) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+                    }
                 }
             }
             if bindRc != 0 {
@@ -142,7 +151,10 @@ public final class PosixUdpSocket {
             addr.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
             addr.sin6_family = sa_family_t(AF_INET6)
             addr.sin6_port = endpoint.port.bigEndian
-            guard inet_pton(AF_INET6, endpoint.host, &addr.sin6_addr) == 1 else { return false }
+            if inet_pton(AF_INET6, endpoint.host, &addr.sin6_addr) != 1 {
+                guard let resolved = Self.resolveSockAddr6(endpoint.host, port: endpoint.port) else { return false }
+                addr = resolved
+            }
             let sent = data.withUnsafeBytes { raw -> Int in
                 guard let ptr = raw.baseAddress else { return -1 }
                 return withUnsafePointer(to: &addr) {
@@ -157,7 +169,11 @@ public final class PosixUdpSocket {
             addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
             addr.sin_family = sa_family_t(AF_INET)
             addr.sin_port = endpoint.port.bigEndian
-            guard inet_pton(AF_INET, endpoint.host, &addr.sin_addr) == 1 else { return false }
+            if inet_pton(AF_INET, endpoint.host, &addr.sin_addr) != 1 {
+                guard let ip4 = Self.resolveIPv4(endpoint.host), inet_pton(AF_INET, ip4, &addr.sin_addr) == 1 else {
+                    return false
+                }
+            }
             let sent = data.withUnsafeBytes { raw -> Int in
                 guard let ptr = raw.baseAddress else { return -1 }
                 return withUnsafePointer(to: &addr) {
@@ -235,10 +251,33 @@ public final class PosixUdpSocket {
 
     // MARK: - DNS & Interface Utilities
 
+    private static let dnsLock = NSLock()
+    private static var dnsCache4: [String: String] = [:]
+
+    public static func resolveSockAddr6(_ hostOrIp: String, port: UInt16) -> sockaddr_in6? {
+        let trimmed = hostOrIp.trimmingCharacters(in: CharacterSet(charactersIn: " []\r\n\t"))
+        var hints = addrinfo()
+        hints.ai_family = AF_INET6
+        hints.ai_socktype = SOCK_DGRAM
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(trimmed, String(port), &hints, &res) == 0, let first = res else { return nil }
+        defer { freeaddrinfo(first) }
+        var sin6 = first.pointee.ai_addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
+        sin6.sin6_port = port.bigEndian
+        return sin6
+    }
+
     public static func resolveIPv4(_ hostOrIp: String) -> String? {
         let trimmed = hostOrIp.trimmingCharacters(in: .whitespacesAndNewlines)
         var test4 = in_addr()
         if inet_pton(AF_INET, trimmed, &test4) == 1 { return trimmed }
+
+        dnsLock.lock()
+        if let cached = dnsCache4[trimmed] {
+            dnsLock.unlock()
+            return cached
+        }
+        dnsLock.unlock()
 
         var hints = addrinfo()
         hints.ai_family = AF_INET
@@ -249,7 +288,14 @@ public final class PosixUdpSocket {
         var sin = first.pointee.ai_addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
         var cBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
         inet_ntop(AF_INET, &sin.sin_addr, &cBuf, socklen_t(INET_ADDRSTRLEN))
-        return String(cString: cBuf)
+        let resolved = String(cString: cBuf)
+        if !resolved.isEmpty {
+            dnsLock.lock()
+            if dnsCache4.count > 64 { dnsCache4.removeAll() }
+            dnsCache4[trimmed] = resolved
+            dnsLock.unlock()
+        }
+        return resolved
     }
 
     public static func detectLocalBroadcastAddresses() -> [String] {

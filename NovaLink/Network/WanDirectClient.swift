@@ -288,9 +288,14 @@ public final class WanDirectClient {
 
         var relayEp: UdpEndpoint? = nil
         var relayRoom: Data? = nil
+        var relayUseV6 = false
         if !hostRelay.isEmpty {
             let parts = parseHostPort(hostRelay, defaultPort: UltraLinkProtocol.defaultRelayPort)
-            if let ip = PosixUdpSocket.resolveIPv4(parts.host) {
+            if parts.host.contains(":"), udp6 != nil {
+                relayEp = UdpEndpoint(host: parts.host, port: parts.port, isIPv6: true)
+                relayRoom = UltraLinkProtocol.computeRelayRoomHash(sessionNonce: nonce)
+                relayUseV6 = true
+            } else if let ip = PosixUdpSocket.resolveIPv4(parts.host) {
                 relayEp = UdpEndpoint(host: ip, port: parts.port, isIPv6: false)
                 relayRoom = UltraLinkProtocol.computeRelayRoomHash(sessionNonce: nonce)
             }
@@ -391,7 +396,11 @@ public final class WanDirectClient {
             launchSender(sock: udp4, target: UdpEndpoint(host: hp.host, port: hp.port, isIPv6: false), rHash: nil, spraySymmetric: spray)
         }
         if let rEp = relayEp, let rRoom = relayRoom {
-            launchSender(sock: udp4, target: rEp, rHash: rRoom, delayMs: 1800)
+            if relayUseV6, let s6 = udp6 {
+                launchSender(sock: s6, target: rEp, rHash: rRoom, delayMs: 1800)
+            } else {
+                launchSender(sock: udp4, target: rEp, rHash: rRoom, delayMs: 1800)
+            }
         }
 
         _ = winSem.wait(timeout: .now() + .milliseconds(5600))
@@ -448,11 +457,16 @@ public final class WanDirectClient {
             guard let ip = PosixUdpSocket.resolveIPv4(srv.host) else { continue }
             let req = StunHelper.buildBindingRequest()
             sock.send(req.packet, to: UdpEndpoint(host: ip, port: srv.port, isIPv6: false))
-            if let rx = sock.receive(maxBytes: 512, timeoutMs: 900),
-               let res = StunHelper.parseMappedAddress(rx.data) {
-                mapped.append(res)
-                if mapped.count >= 2 { break }
+            let deadline = UltraLinkProtocol.nowEpochMs() + 900
+            while UltraLinkProtocol.nowEpochMs() < deadline {
+                let waitMs = max(25, Int32(deadline - UltraLinkProtocol.nowEpochMs()))
+                guard let rx = sock.receive(maxBytes: 512, timeoutMs: waitMs) else { break }
+                if let res = StunHelper.parseMappedAddress(rx.data, expectedTxId: req.txId) {
+                    mapped.append(res)
+                    break
+                }
             }
+            if mapped.count >= 2 { break }
         }
         guard !mapped.isEmpty else { return ("", "Unknown", "") }
         let p1 = "\(mapped[0].ip):\(mapped[0].port)"
@@ -469,9 +483,17 @@ public final class WanDirectClient {
     private static func parseHostPort(_ raw: String, defaultPort: UInt16) -> (host: String, port: UInt16) {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let idx = s.range(of: "://") { s = String(s[idx.upperBound...]) }
-        if let colon = s.lastIndex(of: ":"), let p = UInt16(s[s.index(after: colon)...]) {
-            let h = String(s[..<colon]).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-            return (h, p)
+        if s.hasPrefix("["), let closeBracket = s.firstIndex(of: "]") {
+            let host = String(s[s.index(after: s.startIndex)..<closeBracket])
+            let after = s[s.index(after: closeBracket)...]
+            if after.hasPrefix(":"), let p = UInt16(after.dropFirst()) {
+                return (host, p)
+            }
+            return (host, defaultPort)
+        }
+        let colonCount = s.reduce(0) { $1 == ":" ? $0 + 1 : $0 }
+        if colonCount == 1, let colon = s.lastIndex(of: ":"), let p = UInt16(s[s.index(after: colon)...]) {
+            return (String(s[..<colon]), p)
         }
         return (s.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), defaultPort)
     }

@@ -79,6 +79,7 @@ public struct StreamSessionView: View {
     // Network Handover & Periodic Timers
     @State private var pathMonitor: NWPathMonitor? = nil
     @State private var lastPathSignature: String = ""
+    @State private var handoverWork: DispatchWorkItem? = nil
     @State private var lastClipboardSeq: Int64 = 0
     private let clockTimer = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
     private let clipTimer = Timer.publish(every: 12.0, on: .main, in: .common).autoconnect()
@@ -158,7 +159,7 @@ public struct StreamSessionView: View {
                             let tx = Int16(clamping: Int(round(xPct * CGFloat(hostWidth))))
                             let ty = Int16(clamping: Int(round(yPct * CGFloat(hostHeight))))
                             if down {
-                                client.sendMousePosition(x: tx, y: ty, refW: Int16(clamping: hostWidth), refH: Int16(clamping: hostHeight))
+                                client.sendMousePosition(x: tx, y: ty, refW: Int16(clamping: hostWidth), refH: Int16(clamping: hostHeight), reliable: true)
                             }
                             client.sendMouseButton(down: down, button: rightBtn ? 3 : 1)
                         }
@@ -269,7 +270,7 @@ public struct StreamSessionView: View {
                     HStack(spacing: 0) {
                         Spacer()
                         controlPanelContainer
-                            .frame(width: min(316, max(240, UIScreen.main.bounds.width - 70)))
+                            .frame(width: min(316, max(220, geo.size.width - 72)))
                             .padding(.vertical, 6)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                         rightQuickDockRail
@@ -1185,13 +1186,29 @@ public struct StreamSessionView: View {
             skipPrepareDisplay: isHandover && displayPreparedOnce
         )
 
+        let prevClient = self.client
         let fresh = NativeStreamClient()
         self.client = fresh
-        fresh.onStatus = { msg in statusText = msg }
-        fresh.onAuthTokenRefreshed = { token in store.updateHostAuth(endpoint, newAuth: token) }
-        fresh.onHostCursorVisibility = { visible in handleHostCursorVisibility(visible) }
-        fresh.onStatsUpdated = { s in stats = s }
+        prevClient.stop()
+
+        let resolvedAuth = !prevClient.currentAuthToken.isEmpty ? prevClient.currentAuthToken : endpoint.auth
+        fresh.onStatus = { msg in
+            guard client === fresh else { return }
+            statusText = msg
+        }
+        fresh.onAuthTokenRefreshed = { token in
+            store.updateHostAuth(endpoint, newAuth: token)
+        }
+        fresh.onHostCursorVisibility = { visible in
+            guard client === fresh else { return }
+            handleHostCursorVisibility(visible)
+        }
+        fresh.onStatsUpdated = { s in
+            guard client === fresh else { return }
+            stats = s
+        }
         fresh.onConnected = { w, h, fps, _, _, dispName, _ in
+            guard client === fresh else { return }
             hostWidth = w
             hostHeight = h
             currentFps = fps
@@ -1208,13 +1225,14 @@ public struct StreamSessionView: View {
             Task { await queryHostDisplays() }
         }
         fresh.onDisconnected = { reason, isUnexpected in
-            if isSwitchingStream { return }
+            guard client === fresh else { return }
+            isSwitchingStream = false
             isConnected = false
             if isUnexpected && store.autoReconnect && reconnectAttempts < 4 {
                 reconnectAttempts += 1
                 statusText = "网络波动，正在自动重连 (\(reconnectAttempts)/4)..."
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                    if let l = displayLayerRef, !isConnected, errorMessage == nil {
+                    if client === fresh, let l = displayLayerRef, !isConnected, errorMessage == nil {
                         launchStream(layer: l, isHandover: true)
                     }
                 }
@@ -1222,13 +1240,16 @@ public struct StreamSessionView: View {
                 errorMessage = reason
             }
         }
-        fresh.start(endpoint: endpoint, auth: endpoint.auth, options: opts, displayLayer: layer)
+        fresh.start(endpoint: endpoint, auth: resolvedAuth, options: opts, displayLayer: layer)
     }
 
     private func restartStreamLive(isHandover: Bool) {
         guard let layer = displayLayerRef else { return }
+        handoverWork?.cancel()
+        handoverWork = nil
         isSwitchingStream = true
         isConnected = false
+        errorMessage = nil
         statusText = isHandover ? "检测到网络切换，正在无缝重连..." : "正在应用新画质并刷新虚拟屏..."
         client.stop()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
@@ -1277,9 +1298,12 @@ public struct StreamSessionView: View {
                 }
                 if sig != lastPathSignature && path.status == .satisfied && isConnected {
                     lastPathSignature = sig
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    handoverWork?.cancel()
+                    let work = DispatchWorkItem {
                         restartStreamLive(isHandover: true)
                     }
+                    handoverWork = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
                 } else {
                     lastPathSignature = sig
                 }
@@ -1290,6 +1314,8 @@ public struct StreamSessionView: View {
     }
 
     private func stopNetworkHandoverMonitor() {
+        handoverWork?.cancel()
+        handoverWork = nil
         pathMonitor?.cancel()
         pathMonitor = nil
     }
@@ -1354,11 +1380,26 @@ public struct StreamSessionView: View {
     private func captureScreenshotToPhotos() {
         Task {
             try? await Task.sleep(nanoseconds: 220_000_000)
-            if let img = await HostApiClient.fetchScreenWallFrame(from: endpoint, auth: endpoint.auth, quality: "ultra") {
-                UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-                showToast("📸 远程截屏已保存到系统相册")
+            var captured: UIImage? = nil
+            // Try UltraLink M7RC tunnel first so remote screenshot works seamlessly over 5G / WAN / NAT!
+            if let rpcRes = await client.callRpcAsync(path: "/api/v1/screen-wall/frame?quality=ultra", body: nil, timeoutMs: 4000),
+               rpcRes.status == 200, let decoded = UIImage(data: rpcRes.body) {
+                captured = decoded
             } else {
-                showToast("截屏拉取失败（跨网请使用 Win+Shift+S）")
+                let auth = !client.currentAuthToken.isEmpty ? client.currentAuthToken : endpoint.auth
+                captured = await HostApiClient.fetchScreenWallFrame(from: endpoint, auth: auth, quality: "ultra")
+            }
+
+            guard let img = captured else {
+                showToast("截屏拉取失败，请检查网络连接")
+                return
+            }
+            PhotoAlbumSaver.save(img) { err in
+                if let err = err {
+                    showToast("保存相册失败：\(err.localizedDescription)")
+                } else {
+                    showToast("📸 远程截屏已保存到系统相册")
+                }
             }
         }
     }
@@ -1370,12 +1411,12 @@ public struct StreamSessionView: View {
         releaseDisplaySent = true
 
         let activeClient = client
-        let ep = endpoint
+        let liveAuth = !activeClient.currentAuthToken.isEmpty ? activeClient.currentAuthToken : endpoint.auth
         DispatchQueue.global(qos: .userInitiated).async {
-            if doUnmute { _ = activeClient.callRpc(path: "/api/v1/remote-action", body: ["action": "unmute"], timeoutMs: 1200) }
-            if doLock { _ = activeClient.callRpc(path: "/api/v1/remote-action", body: ["action": "lock"], timeoutMs: 1200) }
+            if doUnmute { _ = activeClient.callRpc(path: "/api/v1/remote-action", body: ["action": "unmute"], timeoutMs: 1000) }
+            if doLock { _ = activeClient.callRpc(path: "/api/v1/remote-action", body: ["action": "lock"], timeoutMs: 1000) }
             if shouldRelease {
-                _ = activeClient.callRpc(path: "/api/v1/release-display", body: ["reason": "user_exit", "auth": ep.auth], timeoutMs: 1500)
+                _ = activeClient.callRpc(path: "/api/v1/release-display", body: ["reason": "user_exit", "auth": liveAuth], timeoutMs: 1200)
             }
             activeClient.stop()
         }
@@ -1480,6 +1521,28 @@ public struct StreamSessionView: View {
         toastMsg = msg
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
             if toastMsg == msg { toastMsg = nil }
+        }
+    }
+}
+
+private final class PhotoAlbumSaver: NSObject {
+    private static var activeSavers: Set<PhotoAlbumSaver> = []
+    private let completion: (Error?) -> Void
+
+    private init(completion: @escaping (Error?) -> Void) {
+        self.completion = completion
+    }
+
+    static func save(_ image: UIImage, completion: @escaping (Error?) -> Void) {
+        let saver = PhotoAlbumSaver(completion: completion)
+        activeSavers.insert(saver)
+        UIImageWriteToSavedPhotosAlbum(image, saver, #selector(image(_:didFinishSavingWithError:contextInfo:)), nil)
+    }
+
+    @objc private func image(_ image: UIImage, didFinishSavingWithError error: Error?, contextInfo: UnsafeMutableRawPointer?) {
+        DispatchQueue.main.async {
+            self.completion(error)
+            Self.activeSavers.remove(self)
         }
     }
 }
@@ -1983,7 +2046,7 @@ private final class StreamCanvasUIView: UIView {
         // Priority 1: Right-Click Mode Override
         if rightClickOverride, let first = touches.first {
             let (nx, ny) = normalizedCoord(for: first.location(in: self))
-            client?.sendMousePosition(x: Int16(clamping: Int(round(nx * Float(hostWidth)))), y: Int16(clamping: Int(round(ny * Float(hostHeight)))), refW: Int16(clamping: hostWidth), refH: Int16(clamping: hostHeight))
+            client?.sendMousePosition(x: Int16(clamping: Int(round(nx * Float(hostWidth)))), y: Int16(clamping: Int(round(ny * Float(hostHeight)))), refW: Int16(clamping: hostWidth), refH: Int16(clamping: hostHeight), reliable: true)
             client?.sendMouseButton(down: true, button: 3)
             return
         }

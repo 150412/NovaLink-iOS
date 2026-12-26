@@ -6,13 +6,42 @@ public struct MainTabView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.colorScheme) private var scheme
 
-    private let tabs: [(title: String, icon: String)] = [
-        ("设备", "macbook.and.iphone"),
-        ("屏幕墙", "square.grid.2x2"),
-        ("直连", "cloud"),
-        ("文件", "folder.badge.gearshape"),
-        ("设置", "person.crop.circle.badge.checkmark")
-    ]
+    private var tabs: [(title: String, icon: String)] {
+        switch store.appLanguage {
+        case "en":
+            return [
+                ("Devices", "macbook.and.iphone"),
+                ("Wall", "square.grid.2x2"),
+                ("Direct", "cloud"),
+                ("Files", "folder.badge.gearshape"),
+                ("Settings", "person.crop.circle.badge.checkmark")
+            ]
+        case "zh-TW":
+            return [
+                ("裝置", "macbook.and.iphone"),
+                ("螢幕牆", "square.grid.2x2"),
+                ("直連", "cloud"),
+                ("檔案", "folder.badge.gearshape"),
+                ("設定", "person.crop.circle.badge.checkmark")
+            ]
+        case "ja":
+            return [
+                ("デバイス", "macbook.and.iphone"),
+                ("画面一覧", "square.grid.2x2"),
+                ("直結", "cloud"),
+                ("ファイル", "folder.badge.gearshape"),
+                ("設定", "person.crop.circle.badge.checkmark")
+            ]
+        default:
+            return [
+                ("设备", "macbook.and.iphone"),
+                ("屏幕墙", "square.grid.2x2"),
+                ("直连", "cloud"),
+                ("文件", "folder.badge.gearshape"),
+                ("设置", "person.crop.circle.badge.checkmark")
+            ]
+        }
+    }
 
     public init() {}
 
@@ -87,6 +116,9 @@ public struct MainTabView: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                     .zIndex(20)
             }
+        }
+        .onDisappear {
+            // Note: StreamSessionView's own onDisappear stops client; avoid double-stop here
         }
         .task {
             await store.scanLan()

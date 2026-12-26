@@ -464,11 +464,30 @@ struct NovaLinkApp: App {
     @UIApplicationDelegateAdaptor(NovaAppDelegate.self) var appDelegate
     @StateObject private var store = AppStore()
 
+    private var resolvedDynamicType: DynamicTypeSize {
+        if store.uiScaleFactor <= 0.93 { return .small }
+        if store.uiScaleFactor >= 1.18 { return .xxLarge }
+        if store.uiScaleFactor >= 1.08 { return .xLarge }
+        return .large
+    }
+
+    private var resolvedLocale: Locale {
+        switch store.appLanguage {
+        case "zh-CN": return Locale(identifier: "zh-Hans")
+        case "zh-TW": return Locale(identifier: "zh-Hant")
+        case "en": return Locale(identifier: "en")
+        case "ja": return Locale(identifier: "ja")
+        default: return Locale.autoupdatingCurrent
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             MainTabView()
                 .environmentObject(store)
                 .preferredColorScheme(store.darkTheme ? .dark : .light)
+                .dynamicTypeSize(resolvedDynamicType)
+                .environment(\.locale, resolvedLocale)
                 .onOpenURL { url in
                     if let ep = HostEndpoint.parseQrOrUrl(url.absoluteString) {
                         store.connect(to: ep)

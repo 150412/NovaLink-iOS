@@ -7,9 +7,13 @@ public final class AudioStreamPlayer {
     private let engine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
     private let format: AVAudioFormat
+    private let audioQueue = DispatchQueue(label: "com.novalink.audio", qos: .userInteractive)
     private let lock = NSLock()
     private var running = false
+    private var nodeAttached = false
+    private var sessionConfigured = false
     private var pendingBuffers = 0
+    private var lastAudioSeq: Int64 = -1
 
     public init() {
         self.format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false)!
@@ -22,33 +26,60 @@ public final class AudioStreamPlayer {
             return
         }
         running = true
+        lastAudioSeq = -1
         lock.unlock()
 
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setPreferredSampleRate(48_000)
-            try session.setPreferredIOBufferDuration(0.005)
-            try session.setActive(true)
+        audioQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.lock.lock()
+            let wantRun = self.running
+            self.lock.unlock()
+            guard wantRun else { return }
 
-            engine.attach(playerNode)
-            engine.connect(playerNode, to: engine.mainMixerNode, format: format)
-            try engine.start()
-            playerNode.play()
-        } catch {
-            lock.lock()
-            running = false
-            lock.unlock()
+            do {
+                if !self.sessionConfigured {
+                    let session = AVAudioSession.sharedInstance()
+                    try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                    try session.setPreferredSampleRate(48_000)
+                    try session.setPreferredIOBufferDuration(0.005)
+                    self.sessionConfigured = true
+                }
+                try AVAudioSession.sharedInstance().setActive(true)
+
+                if !self.nodeAttached {
+                    self.engine.attach(self.playerNode)
+                    self.engine.connect(self.playerNode, to: self.engine.mainMixerNode, format: self.format)
+                    self.nodeAttached = true
+                }
+                if !self.engine.isRunning {
+                    try self.engine.start()
+                }
+                if !self.playerNode.isPlaying {
+                    self.playerNode.play()
+                }
+            } catch {
+                self.lock.lock()
+                self.running = false
+                self.lock.unlock()
+            }
         }
     }
 
-    public func enqueueAudioPayload(_ payload: Data) {
+    public func enqueueAudioPayload(_ payload: Data, seq: UInt32? = nil) {
         guard payload.count >= 5 else { return }
         lock.lock()
         let isLive = running
         let queued = pendingBuffers
+        if let s = seq {
+            let s64 = Int64(s)
+            if lastAudioSeq >= 0 && s64 <= lastAudioSeq && (lastAudioSeq - s64) < 50_000 {
+                lock.unlock()
+                return
+            }
+            lastAudioSeq = s64
+        }
         lock.unlock()
-        guard isLive, queued < 8 else { return }
+        guard isLive, queued < 10 else { return }
 
         let pcmInt16: [Int16]
         if payload[payload.startIndex] == 0x01 {
@@ -81,19 +112,26 @@ public final class AudioStreamPlayer {
             chR[i] = Float(pcmInt16[i * 2 + 1]) * scale
         }
 
-        lock.lock()
-        pendingBuffers += 1
-        lock.unlock()
-
-        playerNode.scheduleBuffer(buffer) { [weak self] in
+        audioQueue.async { [weak self] in
             guard let self = self else { return }
             self.lock.lock()
-            self.pendingBuffers = max(0, self.pendingBuffers - 1)
+            guard self.running, self.nodeAttached, self.engine.isRunning else {
+                self.lock.unlock()
+                return
+            }
+            self.pendingBuffers += 1
             self.lock.unlock()
+
+            self.playerNode.scheduleBuffer(buffer) { [weak self] in
+                guard let self = self else { return }
+                self.lock.lock()
+                self.pendingBuffers = max(0, self.pendingBuffers - 1)
+                self.lock.unlock()
+            }
         }
     }
 
-    public func stop() {
+    public func stop(deactivateSession: Bool = false) {
         lock.lock()
         let wasRunning = running
         running = false
@@ -101,8 +139,17 @@ public final class AudioStreamPlayer {
         lock.unlock()
         guard wasRunning else { return }
 
-        playerNode.stop()
-        engine.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        audioQueue.async { [weak self] in
+            guard let self = self else { return }
+            if self.nodeAttached {
+                self.playerNode.stop()
+            }
+            if self.engine.isRunning {
+                self.engine.stop()
+            }
+            if deactivateSession {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
     }
 }
