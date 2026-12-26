@@ -190,29 +190,25 @@ public struct StreamSessionView: View {
                         Text(gText)
                             .font(.system(size: 12.2, weight: .bold))
                             .foregroundColor(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule()
-                                    .fill(Color(red: 0.059, green: 0.090, blue: 0.165).opacity(0.88))
-                                    .overlay(Capsule().stroke(NovaTheme.sky.opacity(0.45), lineWidth: 1))
-                            )
-                            .padding(.top, 16)
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 7)
+                            .liquidGlassCapsule(forceDark: true, tint: NovaTheme.sky.opacity(0.24))
+                            .padding(.top, 12)
                         Spacer()
                     }
                     .allowsHitTesting(false)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
 
-                // 5. Draggable Floating Mouse Buttons Pad (Bottom-Left)
+                // 5. Draggable Floating Mouse Buttons Pad (Bottom-Left, safe-area inset so zero clipping!)
                 if isConnected && store.showMouseButtonsPad && !editMode {
                     VStack {
                         Spacer()
                         HStack {
                             floatingMouseButtonsPad
                                 .offset(mousePadOffset)
-                                .padding(.leading, 18)
-                                .padding(.bottom, 18)
+                                .padding(.leading, 12)
+                                .padding(.bottom, 10)
                             Spacer()
                         }
                     }
@@ -262,21 +258,24 @@ public struct StreamSessionView: View {
                 .zIndex(45)
 
                 if !editMode && panelOpen {
-                    Color.black.opacity(0.28)
+                    Color.black.opacity(0.26)
                         .ignoresSafeArea()
                         .onTapGesture { closePanel() }
                         .zIndex(55)
 
-                    HStack(spacing: 0) {
-                        Spacer()
-                        controlPanelContainer
-                            .frame(width: min(316, max(220, geo.size.width - 72)))
-                            .padding(.vertical, 6)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                        rightQuickDockRail
-                            .frame(width: 62)
+                    // Strictly inside safe area so Dynamic Island, rounded OLED corners & Home Indicator never clip toolbars!
+                    NovaGlassContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Spacer(minLength: 8)
+                            controlPanelContainer
+                                .frame(width: min(322, max(226, geo.size.width - 88)))
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                            rightQuickDockRail
+                                .frame(width: 64)
+                        }
+                        .padding(.vertical, 8)
+                        .padding(.trailing, 6)
                     }
-                    .ignoresSafeArea()
                     .zIndex(60)
                 }
 
@@ -306,7 +305,7 @@ public struct StreamSessionView: View {
                         }
                     }
                     .padding(24)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(red: 0.06, green: 0.09, blue: 0.16).opacity(0.92)))
+                    .liquidGlassCard(cornerRadius: 24, forceDark: true, tint: Color(red: 0.04, green: 0.07, blue: 0.14).opacity(0.68))
                 }
 
                 // 10. Toast Pill
@@ -317,9 +316,9 @@ public struct StreamSessionView: View {
                             .font(.caption.weight(.bold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(Color.black.opacity(0.84)))
-                            .padding(.bottom, 22)
+                            .padding(.vertical, 8.5)
+                            .liquidGlassCapsule(forceDark: true, tint: Color.black.opacity(0.62))
+                            .padding(.bottom, 16)
                     }
                     .allowsHitTesting(false)
                     .zIndex(80)
@@ -409,10 +408,10 @@ public struct StreamSessionView: View {
         return "\(elapsedClockText)\n\(route)\n\(stats.fps)fps\n\(String(format: "%.1f", mbps)) Mbps\n\(stats.rttMs)ms\n\(resLabel) · \(stats.codec)"
     }
 
-    // MARK: - 58pt Right Vertical Quick Dock Rail (Exact Android 4 Tiles)
+    // MARK: - 64pt Right Vertical Quick Dock Rail (Floating Liquid Glass Capsule)
 
     private var rightQuickDockRail: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 4) {
             dockRailTile(icon: "slider.horizontal.3", title: "操作", active: panelOpen) {
                 if panelOpen { closePanel() } else { openPanel(page: 0) }
             }
@@ -429,10 +428,9 @@ public struct StreamSessionView: View {
                 closePanel()
             }
         }
-        .background(
-            LinearGradient(colors: [Color(red: 0.063, green: 0.106, blue: 0.200).opacity(0.86), Color(red: 0.031, green: 0.055, blue: 0.118).opacity(0.89)], startPoint: .top, endPoint: .bottom)
-                .overlay(Rectangle().fill(Color.white.opacity(0.27)).frame(width: 1), alignment: .leading)
-        )
+        .padding(.vertical, 6)
+        .padding(.horizontal, 4)
+        .liquidGlassCard(cornerRadius: 24, isNavBar: true, interactive: true, forceDark: true)
     }
 
     private func dockRailTile(icon: String, title: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -440,35 +438,50 @@ public struct StreamSessionView: View {
             VStack(spacing: 4) {
                 Image(systemName: icon)
                     .font(.system(size: 19, weight: .semibold))
-                    .foregroundColor(active ? NovaTheme.sky : Color(red: 0.886, green: 0.910, blue: 0.941))
+                    .foregroundColor(active ? NovaTheme.sky : Color(red: 0.910, green: 0.933, blue: 0.961))
                 Text(title)
                     .font(.system(size: 9.8, weight: .semibold))
-                    .foregroundColor(Color(red: 0.796, green: 0.835, blue: 0.882))
+                    .foregroundColor(Color(red: 0.820, green: 0.859, blue: 0.902))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(active ? RoundedRectangle(cornerRadius: 10).fill(NovaTheme.sky.opacity(0.20)).padding(5) : nil)
+            .background(
+                Group {
+                    if active {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(NovaTheme.sky.opacity(0.24))
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
+                    }
+                }
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
+        .buttonStyle(.plain)
     }
 
-    // MARK: - 7-Page Obsidian Titanium Control Panel (316pt)
+    // MARK: - 7-Page Obsidian Liquid Glass Control Panel (322pt)
 
     private var controlPanelContainer: some View {
         VStack(spacing: 0) {
             if panelPage != 0 {
                 HStack {
                     Button { withAnimation(.easeOut(duration: 0.18)) { panelPage = 0 } } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 5) {
                             Image(systemName: "chevron.left")
                             Text(panelPageTitle)
                         }
                         .font(.system(size: 14, weight: .bold))
                         .foregroundColor(.white)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     Spacer()
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.white.opacity(0.05))
+                .padding(.vertical, 8)
+                .background(Color.white.opacity(0.06))
             }
 
             ScrollView(showsIndicators: false) {
@@ -485,12 +498,10 @@ public struct StreamSessionView: View {
                 }
                 .padding(12)
             }
+            .novaSoftScrollEdges()
         }
-        .background(
-            LeftRoundedRect(radius: 24)
-                .fill(LinearGradient(colors: [Color(red: 0.067, green: 0.110, blue: 0.204).opacity(0.88), Color(red: 0.035, green: 0.063, blue: 0.133).opacity(0.92)], startPoint: .top, endPoint: .bottom))
-                .overlay(LeftRoundedRect(radius: 24).stroke(Color.white.opacity(0.28), lineWidth: 1.1))
-        )
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .liquidGlassCard(cornerRadius: 24, isNavBar: true, forceDark: true)
     }
 
     private var panelPageTitle: String {
@@ -1037,22 +1048,25 @@ public struct StreamSessionView: View {
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color(red: 0.10, green: 0.114, blue: 0.15).opacity(0.90)))
+                    .liquidGlassCard(cornerRadius: 16, isNavBar: true, forceDark: true)
                 }
 
                 Button { withAnimation { editorTopBarCollapsed.toggle() } } label: {
                     Image(systemName: editorTopBarCollapsed ? "chevron.down" : "chevron.up")
                         .font(.caption2.bold()).foregroundColor(.white)
-                        .frame(width: 56, height: 20)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color(red: 0.10, green: 0.114, blue: 0.15).opacity(0.85)))
+                        .frame(width: 60, height: 24)
+                        .contentShape(Capsule())
+                        .liquidGlassCapsule(interactive: true, forceDark: true)
                 }
+                .buttonStyle(.plain)
             }
-            .padding(.top, 6)
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
             .opacity(isDraggingControl ? 0.22 : 1.0)
 
             Spacer()
 
-            // Floating Bottom Inspector Dock (shown when an item is selected)
+            // Floating Bottom Inspector Dock (shown when an item is selected, safe-area inset!)
             if let selId = selectedControlId, let sel = editingScheme.items.first(where: { $0.id == selId }) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -1068,8 +1082,8 @@ public struct StreamSessionView: View {
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)
                 }
-                .background(RoundedRectangle(cornerRadius: 14).fill(Color(red: 0.086, green: 0.098, blue: 0.133).opacity(0.92)).overlay(RoundedRectangle(cornerRadius: 14).stroke(NovaTheme.accentDark, lineWidth: 1.1)))
-                .padding(.horizontal, 14).padding(.bottom, 10)
+                .liquidGlassCard(cornerRadius: 16, isNavBar: true, forceDark: true, tint: NovaTheme.accentDark.opacity(0.22))
+                .padding(.horizontal, 10).padding(.bottom, 6)
                 .opacity(isDraggingControl ? 0.22 : 1.0)
             }
         }
@@ -1080,9 +1094,10 @@ public struct StreamSessionView: View {
     private var floatingMouseButtonsPad: some View {
         HStack(spacing: 6) {
             Capsule()
-                .fill(Color.gray.opacity(0.55))
+                .fill(Color.white.opacity(0.45))
                 .frame(width: 4, height: 22)
                 .padding(.horizontal, 6)
+                .frame(minHeight: 34)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(coordinateSpace: .named("streamRoot"))
@@ -1099,11 +1114,28 @@ public struct StreamSessionView: View {
             HoldMouseButtonPill(title: "左键", button: 1, client: client)
             HoldMouseButtonPill(title: "中键", button: 2, client: client)
             HoldMouseButtonPill(title: "右键", button: 3, client: client)
-            Button("滚轮↑") { client.sendMouseScroll(dy: 120) }.buttonStyle(.bordered).controlSize(.mini).tint(.white)
-            Button("滚轮↓") { client.sendMouseScroll(dy: -120) }.buttonStyle(.bordered).controlSize(.mini).tint(.white)
+            Button { client.sendMouseScroll(dy: 120) } label: {
+                Text("滚轮↑")
+                    .font(.caption2.bold())
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 9).frame(minHeight: 34)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.14)))
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            Button { client.sendMouseScroll(dy: -120) } label: {
+                Text("滚轮↓")
+                    .font(.caption2.bold())
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 9).frame(minHeight: 34)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.14)))
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
         }
-        .padding(6)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color(red: 0.086, green: 0.110, blue: 0.153).opacity(0.84)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.20), lineWidth: 1)))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .liquidGlassCard(cornerRadius: 16, isNavBar: true, interactive: true, forceDark: true)
         .zIndex(35)
     }
 
@@ -1112,18 +1144,20 @@ public struct StreamSessionView: View {
     private func panelCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
             .padding(11)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color(red: 0.067, green: 0.094, blue: 0.161).opacity(0.88)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.15), lineWidth: 0.9)))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.07)).overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)))
     }
 
     private func topQuickTile(icon: String, title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundColor(.white)
-                Text(title).font(.system(size: 10.5, weight: .bold)).foregroundColor(.white)
+                Text(title).font(.system(size: 10.5, weight: .bold)).foregroundColor(.white).lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity).frame(height: 66)
-            .background(RoundedRectangle(cornerRadius: 14).fill(active ? AnyShapeStyle(NovaTheme.darkPrimaryGradient) : AnyShapeStyle(Color(red: 0.067, green: 0.094, blue: 0.161).opacity(0.92))).overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.16), lineWidth: 0.9)))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(active ? AnyShapeStyle(NovaTheme.darkPrimaryGradient) : AnyShapeStyle(Color.white.opacity(0.09))).overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
+        .buttonStyle(.plain)
     }
 
     private func panelNavRow(title: String, hint: String, action: @escaping () -> Void) -> some View {
@@ -1135,15 +1169,19 @@ public struct StreamSessionView: View {
                 Image(systemName: "chevron.right").font(.caption2).foregroundColor(.gray)
             }
             .padding(.vertical, 9)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     private func shortcutSmallBtn(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.caption2.bold()).foregroundColor(.white)
-                .frame(maxWidth: .infinity).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.12)))
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.12)))
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
+        .buttonStyle(.plain)
     }
 
     private func tpToggle(_ title: String, _ binding: Binding<Bool>) -> some View {
@@ -1154,12 +1192,14 @@ public struct StreamSessionView: View {
         }
     }
 
-    private func editorPill(_ title: String, tint: Color = Color.white.opacity(0.14), action: @escaping () -> Void) -> some View {
+    private func editorPill(_ title: String, tint: Color = Color.white.opacity(0.16), action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.caption2.bold()).foregroundColor(.white)
-                .padding(.horizontal, 10).padding(.vertical, 6)
+                .padding(.horizontal, 11).frame(minHeight: 32)
                 .background(Capsule().fill(tint))
+                .contentShape(Capsule())
         }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Stream Lifecycle, Handover, RPCs & Helpers
@@ -1554,18 +1594,6 @@ private struct CutoutSafeModifier: ViewModifier {
     }
 }
 
-private struct LeftRoundedRect: Shape {
-    let radius: CGFloat
-    func path(in rect: CGRect) -> Path {
-        let bp = UIBezierPath(
-            roundedRect: rect,
-            byRoundingCorners: [.topLeft, .bottomLeft],
-            cornerRadii: CGSize(width: radius, height: radius)
-        )
-        return Path(bp.cgPath)
-    }
-}
-
 private struct HoldMouseButtonPill: View {
     let title: String
     let button: UInt8
@@ -1576,9 +1604,10 @@ private struct HoldMouseButtonPill: View {
         Text(title)
             .font(.caption2.bold())
             .foregroundColor(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(isDown ? NovaTheme.accent : Color.white.opacity(0.14)))
+            .padding(.horizontal, 11)
+            .frame(minHeight: 34)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(isDown ? NovaTheme.accent : Color.white.opacity(0.14)))
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
@@ -1673,6 +1702,13 @@ private final class FloatingMenuOrbOverlayView: UIView {
         }
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        if !isDragging && bounds.width > 20 && bounds.height > 20 {
+            snapToEdge(animated: true)
+        }
+    }
+
     func applyAppearance(collapsed: Bool, dimmed: Bool) {
         let changed = (collapsed != isCollapsedMode || dimmed != isDimmedMode)
         isCollapsedMode = collapsed
@@ -1724,19 +1760,28 @@ private final class FloatingMenuOrbOverlayView: UIView {
 
     private func snapToEdge(animated: Bool) {
         guard bounds.width > 20, bounds.height > 20 else { return }
-        let targetSize: CGSize = isCollapsedMode ? CGSize(width: 8, height: 56) : CGSize(width: 42, height: 42)
+        let insets = safeAreaInsets
+        let targetSize: CGSize = isCollapsedMode ? CGSize(width: 8, height: 56) : CGSize(width: 44, height: 44)
         let halfW = targetSize.width * 0.5
         let halfH = targetSize.height * 0.5
 
-        // Flush physical screen edge snapping (0pt for edge handle, 2pt for orb, -7pt slight tuck when dimmed!)
-        let edgeInset: CGFloat = isCollapsedMode ? 0 : (isDimmedMode ? -7 : 2)
-        let targetX: CGFloat = isDockedLeft ? (edgeInset + halfW) : (bounds.width - edgeInset - halfW)
-        let targetY: CGFloat = max(halfH + 10, min(bounds.height - halfH - 10, normY * bounds.height))
+        // Safe-area-aware physical-edge snapping: never clips under Dynamic Island, notch, or OLED corners!
+        let minTop = max(insets.top + 14, 22) + halfH
+        let maxBot = bounds.height - max(insets.bottom + 14, 22) - halfH
+        let targetX: CGFloat
+        if isDockedLeft {
+            let baseInset = insets.left > 0 ? (insets.left + 4) : (isCollapsedMode ? 2 : (isDimmedMode ? -5 : 4))
+            targetX = baseInset + halfW
+        } else {
+            let baseInset = insets.right > 0 ? (insets.right + 4) : (isCollapsedMode ? 2 : (isDimmedMode ? -5 : 4))
+            targetX = bounds.width - baseInset - halfW
+        }
+        let targetY: CGFloat = max(minTop, min(max(minTop, maxBot), normY * bounds.height))
 
         let apply = {
             self.orbView.bounds = CGRect(origin: .zero, size: targetSize)
             self.orbView.center = CGPoint(x: targetX, y: targetY)
-            self.orbView.alpha = self.isDimmedMode && !self.isCollapsedMode ? 0.45 : 1.0
+            self.orbView.alpha = self.isDimmedMode && !self.isCollapsedMode ? 0.52 : 1.0
             self.orbView.setNeedsLayout()
             self.orbView.layoutIfNeeded()
         }
@@ -1750,6 +1795,7 @@ private final class FloatingMenuOrbOverlayView: UIView {
 
     private final class OrbHandleView: UIView {
         weak var owner: FloatingMenuOrbOverlayView?
+        private let glassView = UIVisualEffectView(effect: NovaTheme.makeGlassVisualEffect(clear: false, interactive: true, dark: true, tintColor: UIColor(red: 0.06, green: 0.12, blue: 0.25, alpha: 0.45)))
         private let gradientLayer = CAGradientLayer()
         private let iconView = UIImageView()
         private weak var activeTouch: UITouch?
@@ -1760,13 +1806,16 @@ private final class FloatingMenuOrbOverlayView: UIView {
         private var isDockedLeft = false
 
         override init(frame: CGRect) {
-            super.init(frame: CGRect(x: 0, y: 0, width: 42, height: 42))
+            super.init(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
             isUserInteractionEnabled = true
             isExclusiveTouch = true
 
+            glassView.isUserInteractionEnabled = false
+            addSubview(glassView)
+
             gradientLayer.startPoint = CGPoint(x: 0, y: 0)
             gradientLayer.endPoint = CGPoint(x: 1, y: 1)
-            layer.insertSublayer(gradientLayer, at: 0)
+            layer.insertSublayer(gradientLayer, at: 1)
 
             let cfg = UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
             iconView.image = UIImage(systemName: "slider.horizontal.3", withConfiguration: cfg)
@@ -1775,7 +1824,7 @@ private final class FloatingMenuOrbOverlayView: UIView {
             addSubview(iconView)
 
             layer.shadowColor = UIColor.black.cgColor
-            layer.shadowOpacity = 0.38
+            layer.shadowOpacity = 0.28
             layer.shadowRadius = 6
             layer.shadowOffset = CGSize(width: 0, height: 2)
 
@@ -1786,6 +1835,7 @@ private final class FloatingMenuOrbOverlayView: UIView {
 
         override func layoutSubviews() {
             super.layoutSubviews()
+            glassView.frame = bounds
             gradientLayer.frame = bounds
             iconView.frame = bounds
             if isCollapsed {
@@ -1795,12 +1845,16 @@ private final class FloatingMenuOrbOverlayView: UIView {
                     : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
                 gradientLayer.cornerRadius = 4
                 gradientLayer.maskedCorners = layer.maskedCorners
+                glassView.layer.cornerRadius = 4
+                glassView.layer.maskedCorners = layer.maskedCorners
+                glassView.clipsToBounds = true
             } else {
                 let r = min(bounds.width, bounds.height) * 0.5
                 layer.cornerRadius = r
                 layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
                 gradientLayer.cornerRadius = r
                 gradientLayer.maskedCorners = layer.maskedCorners
+                NovaTheme.applyGlassCorners(to: glassView, radius: r, capsule: true)
             }
         }
 
@@ -1808,19 +1862,19 @@ private final class FloatingMenuOrbOverlayView: UIView {
             isCollapsed = collapsed
             isDockedLeft = dockedLeft
             if collapsed {
+                glassView.isHidden = true
+                gradientLayer.isHidden = false
                 gradientLayer.colors = [
-                    UIColor(red: 0.231, green: 0.510, blue: 0.965, alpha: 0.88).cgColor,
-                    UIColor(red: 0.024, green: 0.714, blue: 0.831, alpha: 0.88).cgColor
+                    UIColor(red: 0.231, green: 0.510, blue: 0.965, alpha: 0.92).cgColor,
+                    UIColor(red: 0.024, green: 0.714, blue: 0.831, alpha: 0.92).cgColor
                 ]
                 layer.borderWidth = 0
                 iconView.isHidden = true
             } else {
-                gradientLayer.colors = [
-                    UIColor(red: 0.106, green: 0.180, blue: 0.322, alpha: 0.90).cgColor,
-                    UIColor(red: 0.043, green: 0.078, blue: 0.157, alpha: 0.92).cgColor
-                ]
-                layer.borderWidth = 1.4
-                layer.borderColor = UIColor(red: 0.220, green: 0.741, blue: 0.973, alpha: dimmed ? 0.45 : 0.75).cgColor
+                glassView.isHidden = false
+                gradientLayer.isHidden = true
+                layer.borderWidth = NovaTheme.isIOS26OrLater ? 0 : 1.1
+                layer.borderColor = UIColor(red: 0.220, green: 0.741, blue: 0.973, alpha: dimmed ? 0.40 : 0.70).cgColor
                 iconView.isHidden = false
             }
             setNeedsLayout()

@@ -23,14 +23,16 @@ public struct DirectConnectTabView: View {
                     .padding(.top, 4)
 
                 // 2-Column Bento Quick Tiles (扫码秒连 + 口令直连)
-                HStack(spacing: 10) {
-                    quickBento(icon: "qrcode.viewfinder", color: NovaTheme.accentDark, title: "扫码秒连", subtitle: "扫描电脑二维码配对") {
-                        showQrScanner = true
-                    }
-                    quickBento(icon: "link", color: NovaTheme.cyan, title: "口令直连", subtitle: "自动读取邀请链接") {
-                        let clip = UIPasteboard.general.string ?? ""
-                        pasteLinkText = (clip.lowercased().contains("moonshine://") || clip.lowercased().contains("/connect?")) ? clip : ""
-                        showLinkDialog = true
+                NovaGlassContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        quickBento(icon: "qrcode.viewfinder", color: NovaTheme.accentDark, title: "扫码秒连", subtitle: "扫描电脑二维码配对") {
+                            showQrScanner = true
+                        }
+                        quickBento(icon: "link", color: NovaTheme.cyan, title: "口令直连", subtitle: "自动读取邀请链接") {
+                            let clip = UIPasteboard.general.string ?? ""
+                            pasteLinkText = (clip.lowercased().contains("moonshine://") || clip.lowercased().contains("/connect?")) ? clip : ""
+                            showLinkDialog = true
+                        }
                     }
                 }
 
@@ -96,20 +98,22 @@ public struct DirectConnectTabView: View {
                             Text("保存中继/刷新")
                                 .font(.system(size: 13.5, weight: .bold))
                                 .foregroundColor(dark ? Color(red: 0.796, green: 0.835, blue: 0.882) : NovaTheme.accentLight)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12.5)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(NovaTheme.pillBg(dark: dark)).overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(NovaTheme.borderColor(dark: dark), lineWidth: 0.8)))
+                                .frame(maxWidth: .infinity, minHeight: 46)
+                                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .liquidGlassCard(cornerRadius: 14, isSubCard: true, interactive: true)
                         }
+                        .buttonStyle(.plain)
                         .frame(maxWidth: .infinity)
 
                         Button(action: startDirectConnect) {
                             Text("⚡ 立即异地直连")
                                 .font(.system(size: 14.5, weight: .bold))
                                 .foregroundColor(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12.5)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(NovaTheme.primaryGradient).overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.32), lineWidth: 0.9)))
+                                .frame(maxWidth: .infinity, minHeight: 46)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(NovaTheme.primaryGradient).overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.32), lineWidth: 0.9)))
+                                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
+                        .buttonStyle(.plain)
                         .frame(maxWidth: .infinity)
                     }
                     .padding(.top, 14)
@@ -119,8 +123,9 @@ public struct DirectConnectTabView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
-            .padding(.bottom, 104)
+            .novaTabScrollBottomPadding()
         }
+        .novaSoftScrollEdges()
         .onAppear { store.refreshNetworkInfo() }
         .sheet(isPresented: $showQrScanner) {
             QrScannerView { code in
@@ -164,7 +169,8 @@ public struct DirectConnectTabView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .liquidGlassCard(cornerRadius: 18)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .liquidGlassCard(cornerRadius: 18, interactive: true)
         }
         .buttonStyle(.plain)
     }

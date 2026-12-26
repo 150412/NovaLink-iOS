@@ -102,7 +102,8 @@ public struct SettingsTabView: View {
                             .foregroundColor(NovaTheme.eyebrow(dark: dark))
                     }
                     .padding(.leading, 16).padding(.trailing, 14).padding(.vertical, 14)
-                    .liquidGlassCard(cornerRadius: 18)
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .liquidGlassCard(cornerRadius: 18, interactive: true)
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 10)
@@ -149,8 +150,9 @@ public struct SettingsTabView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
-            .padding(.bottom, 108)
+            .novaTabScrollBottomPadding()
         }
+        .novaSoftScrollEdges()
         .confirmationDialog("默认画质", isPresented: $showQualityDialog) {
             ForEach(store.qualityPresets) { p in
                 Button(p.title) { store.qualityLevel = p.id }
@@ -215,7 +217,8 @@ public struct SettingsTabView: View {
                     .padding(.top, 10)
             }
             .padding(.horizontal, 14).padding(.vertical, 13)
-            .liquidGlassCard(cornerRadius: 18)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .liquidGlassCard(cornerRadius: 18, interactive: true)
         }
         .buttonStyle(.plain)
     }
@@ -256,6 +259,7 @@ public struct SettingsTabView: View {
                     .foregroundColor(NovaTheme.eyebrow(dark: dark))
             }
             .padding(.vertical, 12)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

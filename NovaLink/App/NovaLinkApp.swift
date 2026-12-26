@@ -14,11 +14,12 @@ public final class AppStore: ObservableObject {
     public let screenWallClient = ScreenWallStreamClient()
 
     // Navigation & Modals
-    @Published public var selectedTab: Int = 0 // 0:设备 1:屏幕墙 2:直连 3:文件 4:设置
+    @Published public var selectedTab: Int = 0 { didSet { if selectedTab != oldValue { syncScreenWall() } } } // 0:设备 1:屏幕墙 2:直连 3:文件 4:设置
     @Published public var detailHost: HostEndpoint? = nil
-    @Published public var activeStreamTarget: HostEndpoint? = nil
+    @Published public var activeStreamTarget: HostEndpoint? = nil { didSet { syncScreenWall() } }
     @Published public var selectedTransferHost: HostEndpoint? = nil
     @Published public var transferLogs: [TransferLogEntry] = []
+    @Published public var appIsActive: Bool = true { didSet { if appIsActive != oldValue { syncScreenWall() } } }
 
     // Native Phone Resolution (Landscape, capped <=1440 short side, 8-aligned)
     public let phoneNativeW: Int
@@ -215,7 +216,7 @@ public final class AppStore: ObservableObject {
     }
 
     public func syncScreenWall() {
-        guard activeStreamTarget == nil else {
+        guard appIsActive, activeStreamTarget == nil else {
             screenWallClient.stopAll()
             return
         }
@@ -224,6 +225,14 @@ public final class AppStore: ObservableObject {
             screenWallClient.syncFeeds(endpoints: onlineHosts, quality: wallQuality, fps: wallFps)
         } else {
             screenWallClient.stopAll()
+        }
+    }
+
+    public func retryScreenWall() {
+        guard appIsActive, activeStreamTarget == nil else { return }
+        wallPaused = false
+        if !onlineHosts.isEmpty {
+            screenWallClient.forceRetryAll(endpoints: onlineHosts, quality: wallQuality, fps: wallFps)
         }
     }
 
@@ -314,6 +323,7 @@ public final class AppStore: ObservableObject {
         copy.auth = newAuth.trimmingCharacters(in: .whitespaces)
         upsertSavedHost(copy, updateTimestamp: false)
         if detailHost?.stableKey == ep.stableKey { detailHost = copy }
+        syncScreenWall()
     }
 
     public func removeSavedHost(_ ep: HostEndpoint) {

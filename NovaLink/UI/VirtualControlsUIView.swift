@@ -711,11 +711,18 @@ public final class VirtualControlsUIView: UIView {
         }
         let py = max(8, min(bounds.height - panelH - 8, hubFrame.midY - panelH * 0.5))
 
-        let panel = UIView(frame: CGRect(x: px, y: py, width: panelW, height: panelH))
-        panel.backgroundColor = UIColor(red: 0.082, green: 0.102, blue: 0.145, alpha: 0.92)
-        panel.layer.cornerRadius = 14
-        panel.layer.borderWidth = 1.4
-        panel.layer.borderColor = UIColor(red: 0.231, green: 0.510, blue: 0.965, alpha: 1.0).cgColor
+        let panel = UIVisualEffectView(effect: NovaTheme.makeGlassVisualEffect(
+            clear: false,
+            interactive: true,
+            dark: true,
+            tintColor: UIColor(red: 0.06, green: 0.10, blue: 0.18, alpha: 0.56)
+        ))
+        panel.frame = CGRect(x: px, y: py, width: panelW, height: panelH)
+        NovaTheme.applyGlassCorners(to: panel, radius: 16)
+        if !NovaTheme.isIOS26OrLater {
+            panel.layer.borderWidth = 1.2
+            panel.layer.borderColor = UIColor(red: 0.231, green: 0.510, blue: 0.965, alpha: 0.85).cgColor
+        }
         panel.isMultipleTouchEnabled = true
 
         for (i, sub) in subs.enumerated() {
@@ -727,7 +734,7 @@ public final class VirtualControlsUIView: UIView {
                 sub: sub,
                 host: self
             )
-            panel.addSubview(btn)
+            panel.contentView.addSubview(btn)
         }
 
         popupLayer.addSubview(panel)

@@ -57,8 +57,9 @@ public struct FileTransferTabView: View {
                                 Text("切换电脑 ▾")
                                     .font(.system(size: 11.5, weight: .bold))
                                     .foregroundColor(NovaTheme.eyebrow(dark: dark))
-                                    .padding(.horizontal, 11).padding(.vertical, 6)
-                                    .background(Capsule().fill(NovaTheme.accentSoft(dark: dark)))
+                                    .padding(.horizontal, 12).padding(.vertical, 6.5)
+                                    .contentShape(Capsule())
+                                    .liquidGlassCapsule(interactive: true, tint: NovaTheme.accent(dark: dark).opacity(0.16))
                             }
                         }
                     }
@@ -92,21 +93,26 @@ public struct FileTransferTabView: View {
                             Text("📤 发送文件到电脑")
                                 .font(.system(size: 13.5, weight: .bold))
                                 .foregroundColor(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 11.5)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(NovaTheme.primaryGradient))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(NovaTheme.primaryGradient).overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.30), lineWidth: 0.8)))
+                                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
+                        .buttonStyle(.plain)
                         .disabled(targetHost == nil || isBusy)
+                        .opacity(targetHost == nil || isBusy ? 0.55 : 1.0)
 
                         Button { Task { await refreshFiles() } } label: {
                             Text("↻ 刷新共享")
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundColor(NovaTheme.textPrimary(dark: dark))
                                 .padding(.horizontal, 16)
-                                .padding(.vertical, 11.5)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(NovaTheme.pillBg(dark: dark)).overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(NovaTheme.borderColor(dark: dark), lineWidth: 0.8)))
+                                .frame(minHeight: 44)
+                                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .liquidGlassCard(cornerRadius: 14, isSubCard: true, interactive: true)
                         }
+                        .buttonStyle(.plain)
                         .disabled(targetHost == nil || isBusy)
+                        .opacity(targetHost == nil || isBusy ? 0.55 : 1.0)
                     }
                 }
                 .padding(16)
@@ -191,8 +197,9 @@ public struct FileTransferTabView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
-            .padding(.bottom, 104)
+            .novaTabScrollBottomPadding()
         }
+        .novaSoftScrollEdges()
         .refreshable { await refreshFiles() }
         .task { await refreshFiles() }
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in

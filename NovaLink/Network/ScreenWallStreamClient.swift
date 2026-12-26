@@ -6,8 +6,12 @@ public struct ScreenWallFeedState {
     public var isLive: Bool = false
     public var fps: Int = 0
     public var kbps: Int = 0
+    public var width: Int = 0
+    public var height: Int = 0
     public var resTag: String = "540P"
     public var statusText: String = "连接中..."
+    public var authRequired: Bool = false
+    public var forbidden: Bool = false
 
     public var throughputText: String {
         if kbps >= 1024 {
@@ -17,10 +21,13 @@ public struct ScreenWallFeedState {
     }
 }
 
-/// 1:1 Swift port of Android ScreenWallStreamClient.java:
-/// Connects to GET /api/v1/screen-wall/stream (multipart/x-mixed-replace MJPEG),
-/// supports LAN <-> IPv6 automatic failover, black-frame filtering on initial connect,
-/// live FPS / KB/s / resolution telemetry, and zero-flash cached frames across quality switches.
+/// Robust Multi-Quality & Multi-FPS (5~60fps) MJPEG Live Screen Wall client for iOS.
+/// - Connects to GET /api/v1/screen-wall/stream (multipart/x-mixed-replace; boundary=novalinkframe)
+/// - Strict RFC-3986 query escaping (fixes corrupted auth codes / device names with +, &, =, #)
+/// - Worker URL/parameter signature diffing (restarts automatically when LAN IP, IPv6, port, or auth updates)
+/// - Generation-guarded callbacks (stale cancelled workers can never clobber resumed/updated state)
+/// - Hardened multipart parser supporting Content-Length, X-Frame-Width/Height, and JPEG SOI/EOI fallback
+/// - Off-main-thread JPEG decoding (`preparingForDisplay()`) + bounded black-frame filter (never sticks forever on dark desktops)
 @MainActor
 public final class ScreenWallStreamClient: ObservableObject {
     @Published public private(set) var feeds: [String: ScreenWallFeedState] = [:]
@@ -33,7 +40,6 @@ public final class ScreenWallStreamClient: ObservableObject {
     public init() {}
 
     public func syncFeeds(endpoints: [HostEndpoint], quality: WallQualityMode, fps: Int) {
-        let paramsChanged = (quality != currentQuality || fps != currentFps)
         currentQuality = quality
         currentFps = fps
         activeEndpoints = endpoints
@@ -46,37 +52,77 @@ public final class ScreenWallStreamClient: ObservableObject {
 
         for ep in endpoints {
             let key = ep.stableKey
-            if paramsChanged, let existing = workers[key] {
-                existing.stop()
+            let resolvedAuth = Self.resolvedAuth(for: ep)
+            let urls = Self.buildCandidateUrls(for: ep, auth: resolvedAuth, quality: quality, fps: fps)
+
+            guard !urls.isEmpty else {
+                workers[key]?.stop()
                 workers.removeValue(forKey: key)
+                var cur = feeds[key] ?? ScreenWallFeedState(resTag: quality.resTag)
+                cur.isLive = false
+                cur.statusText = "缺少可用地址"
+                cur.authRequired = false
+                feeds[key] = cur
+                continue
             }
-            if workers[key] == nil {
-                let prevImage = feeds[key]?.image
-                if feeds[key] == nil {
-                    feeds[key] = ScreenWallFeedState(image: prevImage, isLive: false, fps: 0, kbps: 0, resTag: quality.resTag, statusText: "连接中...")
-                }
-                let worker = FeedWorker(
-                    endpoint: ep,
-                    quality: quality,
-                    fps: fps,
-                    hadCachedFrame: prevImage != nil
-                ) { [weak self] update in
-                    Task { @MainActor [weak self] in
-                        guard let self = self else { return }
-                        var cur = self.feeds[key] ?? ScreenWallFeedState()
-                        if let img = update.image { cur.image = img }
-                        cur.isLive = update.isLive
-                        cur.fps = update.fps
-                        cur.kbps = update.kbps
-                        cur.resTag = update.resTag
-                        cur.statusText = update.statusText
-                        self.feeds[key] = cur
-                    }
-                }
-                workers[key] = worker
-                worker.start()
+
+            let signature = "\(quality.rawValue)|\(fps)|\(urls.map(\.absoluteString).joined(separator: "|"))"
+            if let existing = workers[key], existing.signature == signature, !existing.isStopped {
+                continue
             }
+
+            // Replace old worker cleanly when URL, auth, quality, or FPS changes
+            workers[key]?.stop()
+            workers.removeValue(forKey: key)
+
+            let prevImage = feeds[key]?.image
+            var initial = feeds[key] ?? ScreenWallFeedState(image: prevImage, resTag: quality.resTag)
+            initial.resTag = prevImage != nil ? initial.resTag : quality.resTag
+            initial.authRequired = false
+            initial.forbidden = false
+            if prevImage == nil {
+                initial.isLive = false
+                initial.statusText = "连接中..."
+            }
+            feeds[key] = initial
+
+            let workerId = UUID()
+            let worker = FeedWorker(
+                id: workerId,
+                signature: signature,
+                candidateUrls: urls,
+                quality: quality,
+                fps: fps,
+                hadCachedFrame: prevImage != nil
+            ) { [weak self] update in
+                Task { @MainActor [weak self] in
+                    guard let self = self else { return }
+                    // Ignore stale updates from stopped/replaced workers
+                    guard let current = self.workers[key], current.id == workerId else { return }
+                    var cur = self.feeds[key] ?? ScreenWallFeedState(resTag: quality.resTag)
+                    if let img = update.image { cur.image = img }
+                    cur.isLive = update.isLive
+                    cur.fps = update.fps
+                    cur.kbps = update.kbps
+                    if update.width > 0 { cur.width = update.width }
+                    if update.height > 0 { cur.height = update.height }
+                    cur.resTag = update.resTag
+                    cur.statusText = update.statusText
+                    cur.authRequired = update.authRequired
+                    cur.forbidden = update.forbidden
+                    self.feeds[key] = cur
+                }
+            }
+            workers[key] = worker
+            worker.start()
         }
+    }
+
+    /// Forces full reconnection for all online hosts (including hosts previously halted by 401/403).
+    public func forceRetryAll(endpoints: [HostEndpoint], quality: WallQualityMode, fps: Int) {
+        for (_, w) in workers { w.stop() }
+        workers.removeAll()
+        syncFeeds(endpoints: endpoints, quality: quality, fps: fps)
     }
 
     public func stopAll() {
@@ -84,12 +130,69 @@ public final class ScreenWallStreamClient: ObservableObject {
         workers.removeAll()
         for key in Array(feeds.keys) {
             feeds[key]?.isLive = false
+            feeds[key]?.fps = 0
+            feeds[key]?.kbps = 0
             feeds[key]?.statusText = "已暂停"
         }
     }
 
     public func cachedImage(for stableKey: String) -> UIImage? {
         feeds[stableKey]?.image
+    }
+
+    private static func resolvedAuth(for ep: HostEndpoint) -> String {
+        let trimmed = ep.auth.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        let cleanId = ep.deviceId.filter(\.isNumber)
+        if !cleanId.isEmpty, let cached = UserDefaults.standard.string(forKey: "auth_\(cleanId)")?.trimmingCharacters(in: .whitespacesAndNewlines), !cached.isEmpty {
+            return cached
+        }
+        return ""
+    }
+
+    private static let queryValueAllowed: CharacterSet = {
+        var cs = CharacterSet.urlQueryAllowed
+        cs.remove(charactersIn: "+&=#;/?:@")
+        return cs
+    }()
+
+    private static func encodeQueryValue(_ raw: String) -> String {
+        raw.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? ""
+    }
+
+    private static func buildCandidateUrls(for ep: HostEndpoint, auth: String, quality: WallQualityMode, fps: Int) -> [URL] {
+        var hosts: [String] = []
+        let lan = ep.lanIp.trimmingCharacters(in: CharacterSet(charactersIn: " []\r\n\t"))
+        let v6 = ep.publicIpv6.trimmingCharacters(in: CharacterSet(charactersIn: " []\r\n\t"))
+        if ep.isP2p {
+            if !v6.isEmpty { hosts.append("[\(v6)]") }
+            if !lan.isEmpty { hosts.append(lan) }
+        } else {
+            if !lan.isEmpty { hosts.append(lan) }
+            if !v6.isEmpty { hosts.append("[\(v6)]") }
+        }
+        // Deduplicate while preserving preference order
+        var uniqueHosts: [String] = []
+        var seen = Set<String>()
+        for h in hosts where seen.insert(h.lowercased()).inserted {
+            uniqueHosts.append(h)
+        }
+
+        let port = ep.coordPort > 0 ? ep.coordPort : AppConstants.defaultCoordPort
+        let qParts: [String] = [
+            "fps=\(fps)",
+            "quality=\(encodeQueryValue(quality.rawValue))",
+            "auth=\(encodeQueryValue(auth))",
+            "clientId=\(encodeQueryValue(HostApiClient.clientDeviceId()))",
+            "clientName=\(encodeQueryValue(HostApiClient.clientDeviceName()))",
+            "clientOs=iOS",
+            "clientVer=\(encodeQueryValue(AppConstants.appVersion))"
+        ]
+        let query = qParts.joined(separator: "&")
+
+        return uniqueHosts.compactMap { h in
+            URL(string: "http://\(h):\(port)/api/v1/screen-wall/stream?\(query)")
+        }
     }
 }
 
@@ -99,27 +202,45 @@ private final class FeedWorker: NSObject, URLSessionDataDelegate {
         var isLive: Bool
         var fps: Int
         var kbps: Int
+        var width: Int
+        var height: Int
         var resTag: String
         var statusText: String
+        var authRequired: Bool = false
+        var forbidden: Bool = false
     }
 
-    private let endpoint: HostEndpoint
+    let id: UUID
+    let signature: String
+
+    private let candidateUrls: [URL]
     private let quality: WallQualityMode
     private let targetFps: Int
     private let onUpdate: (Update) -> Void
 
     private let lock = NSLock()
-    private var stopped = false
+    private var _stopped = false
     private var session: URLSession?
     private var currentTask: URLSessionDataTask?
-    private var candidateUrls: [URL] = []
     private var urlIndex = 0
-    private var backoffMs: Int = 1200
+    private var backoffMs: Int = 900
+    private var retryWork: DispatchWorkItem?
+    private var gotFrameThisAttempt = false
 
     // Incremental MJPEG parser state
+    private enum ParseState {
+        case header
+        case fixedBody(Int)
+        case scanJpegEnd
+    }
+    private var parseState: ParseState = .header
     private var rxBuffer = Data()
-    private var expectedBodyLength: Int? = nil
+    private var lastFrameWidth: Int = 0
+    private var lastFrameHeight: Int = 0
+
     private var isLive = false
+    private var skippedBlackCount = 0
+    private var workerStartMs = UltraLinkProtocol.nowEpochMs()
     private var framesInWindow = 0
     private var bytesInWindow = 0
     private var windowStartMs = UltraLinkProtocol.nowEpochMs()
@@ -128,22 +249,36 @@ private final class FeedWorker: NSObject, URLSessionDataDelegate {
     private var lastResTag: String
     private var lastUiEmitMs: Int64 = 0
 
-    init(endpoint: HostEndpoint, quality: WallQualityMode, fps: Int, hadCachedFrame: Bool, onUpdate: @escaping (Update) -> Void) {
-        self.endpoint = endpoint
+    private static let crlf2 = Data([0x0D, 0x0A, 0x0D, 0x0A])
+    private static let lf2 = Data([0x0A, 0x0A])
+    private static let jpegSoi = Data([0xFF, 0xD8])
+    private static let jpegEoi = Data([0xFF, 0xD9])
+
+    var isStopped: Bool {
+        lock.lock()
+        let v = _stopped
+        lock.unlock()
+        return v
+    }
+
+    init(id: UUID, signature: String, candidateUrls: [URL], quality: WallQualityMode, fps: Int, hadCachedFrame: Bool, onUpdate: @escaping (Update) -> Void) {
+        self.id = id
+        self.signature = signature
+        self.candidateUrls = candidateUrls
         self.quality = quality
         self.targetFps = fps
         self.lastResTag = quality.resTag
         self.isLive = hadCachedFrame
         self.onUpdate = onUpdate
         super.init()
-        self.candidateUrls = buildCandidateUrls()
     }
 
     func start() {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 4.5
+        cfg.timeoutIntervalForRequest = 10.0
         cfg.timeoutIntervalForResource = 0
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.httpShouldUsePipelining = false
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         queue.qualityOfService = .userInitiated
@@ -153,57 +288,37 @@ private final class FeedWorker: NSObject, URLSessionDataDelegate {
 
     func stop() {
         lock.lock()
-        stopped = true
+        if _stopped {
+            lock.unlock()
+            return
+        }
+        _stopped = true
+        let work = retryWork
+        retryWork = nil
         let t = currentTask
         let s = session
         currentTask = nil
         session = nil
         lock.unlock()
+        work?.cancel()
         t?.cancel()
         s?.invalidateAndCancel()
     }
 
-    private func isStopped() -> Bool {
-        lock.lock()
-        let v = stopped
-        lock.unlock()
-        return v
-    }
-
-    private func buildCandidateUrls() -> [URL] {
-        var hosts: [String] = []
-        let lan = endpoint.lanIp.trimmingCharacters(in: CharacterSet(charactersIn: " []\r\n\t"))
-        let v6 = endpoint.publicIpv6.trimmingCharacters(in: CharacterSet(charactersIn: " []\r\n\t"))
-        if endpoint.isP2p {
-            if !v6.isEmpty { hosts.append("[\(v6)]") }
-            if !lan.isEmpty { hosts.append(lan) }
-        } else {
-            if !lan.isEmpty { hosts.append(lan) }
-            if !v6.isEmpty { hosts.append("[\(v6)]") }
-        }
-        let port = endpoint.coordPort > 0 ? endpoint.coordPort : AppConstants.defaultCoordPort
-        let qAuth = endpoint.auth.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let qCid = HostApiClient.clientDeviceId().addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let qName = HostApiClient.clientDeviceName().addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "iPhone"
-        let qVer = AppConstants.appVersion.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "2.1.259a"
-
-        return hosts.compactMap { h in
-            URL(string: "http://\(h):\(port)/api/v1/screen-wall/stream?fps=\(targetFps)&quality=\(quality.rawValue)&auth=\(qAuth)&clientId=\(qCid)&clientName=\(qName)&clientOs=iOS&clientVer=\(qVer)")
-        }
-    }
-
     private func connectNext() {
-        guard !isStopped(), !candidateUrls.isEmpty else { return }
+        guard !isStopped, !candidateUrls.isEmpty else { return }
         let url = candidateUrls[urlIndex % candidateUrls.count]
         rxBuffer.removeAll(keepingCapacity: true)
-        expectedBodyLength = nil
+        parseState = .header
+        gotFrameThisAttempt = false
 
         var req = URLRequest(url: url)
-        req.timeoutInterval = 3.2
-        req.setValue("close", forHTTPHeaderField: "Connection")
+        req.timeoutInterval = 10.0
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        req.setValue("multipart/x-mixed-replace, image/jpeg", forHTTPHeaderField: "Accept")
 
         lock.lock()
-        guard !stopped, let sess = session else {
+        guard !_stopped, let sess = session else {
             lock.unlock()
             return
         }
@@ -215,99 +330,196 @@ private final class FeedWorker: NSObject, URLSessionDataDelegate {
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         if let http = response as? HTTPURLResponse {
-            if http.statusCode == 401 || http.statusCode == 403 {
-                onUpdate(Update(image: nil, isLive: false, fps: 0, kbps: 0, resTag: lastResTag, statusText: "需要访问密码"))
-                stop()
+            if http.statusCode == 401 {
+                onUpdate(Update(image: nil, isLive: false, fps: 0, kbps: 0, width: 0, height: 0, resTag: lastResTag, statusText: "需要访问密码", authRequired: true))
                 completionHandler(.cancel)
+                stop()
+                return
+            }
+            if http.statusCode == 403 {
+                onUpdate(Update(image: nil, isLive: false, fps: 0, kbps: 0, width: 0, height: 0, resTag: lastResTag, statusText: "电脑已关闭远程权限", forbidden: true))
+                completionHandler(.cancel)
+                stop()
                 return
             }
             if http.statusCode != 200 {
+                onUpdate(Update(image: nil, isLive: false, fps: 0, kbps: 0, width: 0, height: 0, resTag: lastResTag, statusText: "HTTP \(http.statusCode) · 重试中"))
                 completionHandler(.cancel)
                 return
             }
-            backoffMs = 1200
+            backoffMs = 900
         }
         completionHandler(.allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard !isStopped() else { return }
+        guard !isStopped else { return }
         rxBuffer.append(data)
-        if rxBuffer.count > 6 * 1024 * 1024 {
+        // Guard against runaway memory if peer emits malformed garbage
+        if rxBuffer.count > 8 * 1024 * 1024 {
             rxBuffer.removeAll(keepingCapacity: false)
-            expectedBodyLength = nil
+            parseState = .header
             return
         }
         drainMultipartFrames()
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard !isStopped() else { return }
-        urlIndex += 1
-        let delayMs = (urlIndex < candidateUrls.count) ? 200 : backoffMs
-        backoffMs = min(5000, backoffMs * 2)
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self] in
-            self?.connectNext()
+        // Compact slice storage periodically so Data.startIndex never grows unboundedly
+        if rxBuffer.startIndex > 65536 {
+            rxBuffer = Data(rxBuffer)
         }
     }
 
-    private func drainMultipartFrames() {
-        let crlf2 = Data([0x0D, 0x0A, 0x0D, 0x0A])
-        let lf2 = Data([0x0A, 0x0A])
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard !isStopped else { return }
+        if isLive && !gotFrameThisAttempt {
+            isLive = false
+        }
+        let reason: String
+        if let nsErr = error as NSError?, nsErr.code == NSURLErrorTimedOut {
+            reason = "连接超时，重试中..."
+        } else if let nsErr = error as NSError?, nsErr.code == NSURLErrorCannotConnectToHost {
+            reason = "端口不可达，重试中..."
+        } else {
+            reason = "重连中..."
+        }
+        onUpdate(Update(image: nil, isLive: false, fps: 0, kbps: 0, width: lastFrameWidth, height: lastFrameHeight, resTag: lastResTag, statusText: reason))
 
+        let prevHadFrame = gotFrameThisAttempt
+        if prevHadFrame {
+            backoffMs = 900
+        } else {
+            urlIndex = (urlIndex + 1) % max(1, candidateUrls.count)
+        }
+
+        let delayMs: Int
+        if !prevHadFrame && candidateUrls.count > 1 && urlIndex != 0 {
+            delayMs = 180
+        } else {
+            delayMs = backoffMs
+            backoffMs = min(4500, Int(Double(backoffMs) * 1.6))
+        }
+
+        let work = DispatchWorkItem { [weak self] in
+            self?.connectNext()
+        }
+        lock.lock()
+        guard !_stopped else { lock.unlock(); return }
+        retryWork?.cancel()
+        retryWork = work
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: work)
+    }
+
+    private func drainMultipartFrames() {
         while true {
-            if let bodyLen = expectedBodyLength {
-                guard rxBuffer.count >= bodyLen else { return }
-                let jpegData = rxBuffer.prefix(bodyLen)
-                rxBuffer.removeFirst(bodyLen)
-                expectedBodyLength = nil
-                handleDecodedJpeg(Data(jpegData))
-            } else {
-                // Find end of multipart headers
-                let headerEnd: Range<Data.Index>?
-                if let r = rxBuffer.range(of: crlf2) {
-                    headerEnd = r
-                } else if let r = rxBuffer.range(of: lf2) {
-                    headerEnd = r
+            switch parseState {
+            case .header:
+                // Find end of multipart headers (\r\n\r\n or \n\n)
+                let endRange: Range<Data.Index>?
+                if let r1 = rxBuffer.range(of: Self.crlf2), let r2 = rxBuffer.range(of: Self.lf2) {
+                    endRange = r1.lowerBound <= r2.lowerBound ? r1 : r2
+                } else if let r1 = rxBuffer.range(of: Self.crlf2) {
+                    endRange = r1
+                } else if let r2 = rxBuffer.range(of: Self.lf2) {
+                    endRange = r2
                 } else {
                     return
                 }
-                guard let endRange = headerEnd else { return }
-                let headerData = rxBuffer[rxBuffer.startIndex..<endRange.lowerBound]
-                rxBuffer.removeSubrange(rxBuffer.startIndex..<endRange.upperBound)
+                guard let headerEnd = endRange else { return }
+                let headerSlice = rxBuffer[rxBuffer.startIndex..<headerEnd.lowerBound]
+                rxBuffer.removeSubrange(rxBuffer.startIndex..<headerEnd.upperBound)
 
-                if let headerStr = String(data: headerData, encoding: .isoLatin1) {
-                    for line in headerStr.split(whereSeparator: \.isNewline) {
-                        let lower = line.lowercased()
-                        if lower.hasPrefix("content-length:") {
-                            let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                            if let len = Int(valStr), len > 0 && len <= 4 * 1024 * 1024 {
-                                expectedBodyLength = len
-                            }
-                            break
+                guard let headerStr = String(data: headerSlice, encoding: .isoLatin1) else { continue }
+                let lowerAll = headerStr.lowercased()
+                let looksValid = lowerAll.contains("novalinkframe") || lowerAll.contains("content-type:") || lowerAll.contains("content-length:")
+                if !looksValid {
+                    // Resync: ignore spurious header-like binary bytes after a malformed chunk
+                    continue
+                }
+
+                var parsedLen: Int? = nil
+                var parsedW = 0
+                var parsedH = 0
+                for rawLine in headerStr.split(whereSeparator: \.isNewline) {
+                    let line = rawLine.trimmingCharacters(in: .whitespaces)
+                    let lower = line.lowercased()
+                    if lower.hasPrefix("content-length:") {
+                        let val = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
+                        if let len = Int(val), len > 0 && len <= 6 * 1024 * 1024 {
+                            parsedLen = len
                         }
+                    } else if lower.hasPrefix("x-frame-width:") {
+                        let val = line.dropFirst("x-frame-width:".count).trimmingCharacters(in: .whitespaces)
+                        parsedW = Int(val) ?? 0
+                    } else if lower.hasPrefix("x-frame-height:") {
+                        let val = line.dropFirst("x-frame-height:".count).trimmingCharacters(in: .whitespaces)
+                        parsedH = Int(val) ?? 0
                     }
                 }
+                if parsedW > 0 { lastFrameWidth = parsedW }
+                if parsedH > 0 { lastFrameHeight = parsedH }
+
+                if let len = parsedLen {
+                    parseState = .fixedBody(len)
+                } else {
+                    parseState = .scanJpegEnd
+                }
+
+            case .fixedBody(let bodyLen):
+                guard rxBuffer.count >= bodyLen else { return }
+                let start = rxBuffer.startIndex
+                let end = rxBuffer.index(start, offsetBy: bodyLen)
+                let frameBytes = Data(rxBuffer[start..<end])
+                rxBuffer.removeSubrange(start..<end)
+                parseState = .header
+                handleDecodedJpeg(frameBytes)
+
+            case .scanJpegEnd:
+                guard let soi = rxBuffer.range(of: Self.jpegSoi) else {
+                    if rxBuffer.count > 2 {
+                        rxBuffer.removeSubrange(rxBuffer.startIndex..<rxBuffer.index(rxBuffer.endIndex, offsetBy: -2))
+                    }
+                    return
+                }
+                if soi.lowerBound > rxBuffer.startIndex {
+                    rxBuffer.removeSubrange(rxBuffer.startIndex..<soi.lowerBound)
+                }
+                let searchStart = rxBuffer.index(rxBuffer.startIndex, offsetBy: min(2, rxBuffer.count))
+                guard let eoi = rxBuffer.range(of: Self.jpegEoi, in: searchStart..<rxBuffer.endIndex) else { return }
+                let frameBytes = Data(rxBuffer[rxBuffer.startIndex..<eoi.upperBound])
+                rxBuffer.removeSubrange(rxBuffer.startIndex..<eoi.upperBound)
+                parseState = .header
+                handleDecodedJpeg(frameBytes)
             }
         }
     }
 
     private func handleDecodedJpeg(_ data: Data) {
-        guard let img = UIImage(data: data) else { return }
-        if !isLive && Self.isNearlyBlack(img) {
+        guard data.count > 128, let rawImg = UIImage(data: data) else { return }
+        let now = UltraLinkProtocol.nowEpochMs()
+
+        // Only filter transient black DWM frames briefly on initial connect so dark/OLED/lock desktops always render
+        if !isLive && skippedBlackCount < 6 && (now - workerStartMs) < 2200 && Self.isNearlyBlack(rawImg) {
+            skippedBlackCount += 1
             return
         }
+
+        // Pre-decode on this worker queue so SwiftUI Image rendering never stalls the main thread at 60fps
+        let readyImg = rawImg.preparingForDisplay() ?? rawImg
+
         isLive = true
+        gotFrameThisAttempt = true
+        skippedBlackCount = 0
         framesInWindow += 1
         bytesInWindow += data.count
 
-        let maxDim = max(Int(img.size.width * img.scale), Int(img.size.height * img.scale))
+        let pixelW = lastFrameWidth > 0 ? lastFrameWidth : (rawImg.cgImage?.width ?? Int(rawImg.size.width * rawImg.scale))
+        let pixelH = lastFrameHeight > 0 ? lastFrameHeight : (rawImg.cgImage?.height ?? Int(rawImg.size.height * rawImg.scale))
+        let maxDim = max(pixelW, pixelH)
         if maxDim >= 1700 { lastResTag = "1080P" }
         else if maxDim >= 1150 { lastResTag = "720P" }
         else if maxDim >= 840 { lastResTag = "540P" }
         else { lastResTag = "360P" }
 
-        let now = UltraLinkProtocol.nowEpochMs()
         let elapsed = now - windowStartMs
         if elapsed >= 1000 {
             lastFps = max(1, min(60, Int(round(Double(framesInWindow) * 1000.0 / Double(elapsed)))))
@@ -315,47 +527,49 @@ private final class FeedWorker: NSObject, URLSessionDataDelegate {
             framesInWindow = 0
             bytesInWindow = 0
             windowStartMs = now
+        } else if lastFps == 0 {
+            lastFps = max(1, min(60, targetFps))
         }
 
-        // Light UI backpressure at >= 15ms intervals (~66fps cap)
+        // Light UI backpressure (~66fps cap)
         if now - lastUiEmitMs >= 15 {
             lastUiEmitMs = now
             onUpdate(Update(
-                image: img,
+                image: readyImg,
                 isLive: true,
                 fps: max(1, lastFps),
                 kbps: lastKbps,
+                width: pixelW,
+                height: pixelH,
                 resTag: lastResTag,
                 statusText: "LIVE"
             ))
         }
     }
 
-    /// 3x3 interior grid check matching Android's black-frame filter on DWM mode switches.
+    /// Single-context 8x6 luminance check (fast & zero per-pixel CGContext churn).
     private static func isNearlyBlack(_ image: UIImage) -> Bool {
         guard let cg = image.cgImage, cg.width >= 8, cg.height >= 8 else { return false }
+        let sampleW = 8, sampleH = 6
+        var pixels = [UInt8](repeating: 0, count: sampleW * sampleH * 4)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let w = cg.width, h = cg.height
-        let xs = [w / 4, w / 2, (w * 3) / 4]
-        let ys = [h / 4, h / 2, (h * 3) / 4]
-
-        for y in ys {
-            for x in xs {
-                guard let ctx = CGContext(
-                    data: &pixel,
-                    width: 1,
-                    height: 1,
-                    bitsPerComponent: 8,
-                    bytesPerRow: 4,
-                    space: colorSpace,
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                ) else { return false }
-                ctx.draw(cg, in: CGRect(x: -x, y: -(h - 1 - y), width: w, height: h))
-                if pixel[0] > 6 || pixel[1] > 6 || pixel[2] > 6 {
-                    return false
-                }
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: sampleW,
+            height: sampleH,
+            bitsPerComponent: 8,
+            bytesPerRow: sampleW * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        ctx.interpolationQuality = .low
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+        var i = 0
+        while i < pixels.count {
+            if pixels[i] > 8 || pixels[i + 1] > 8 || pixels[i + 2] > 8 {
+                return false
             }
+            i += 4
         }
         return true
     }

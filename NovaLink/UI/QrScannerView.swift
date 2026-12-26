@@ -56,29 +56,40 @@ public struct QrScannerView: View {
 
             // Top Chrome Bar & Bottom Clipboard / Manual Paste Bar
             VStack {
-                HStack {
+                HStack(spacing: 8) {
                     Button { dismiss() } label: {
-                        Text("← 返回")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundColor(.white)
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                            Text("返回")
+                        }
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .contentShape(Capsule())
+                        .liquidGlassCapsule(interactive: true, forceDark: true, tint: Color.black.opacity(0.42))
                     }
+                    .buttonStyle(.plain)
                     Spacer()
                     Text("扫描电脑端二维码")
                         .font(.headline)
                         .foregroundColor(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Spacer()
                     Button { torchOn.toggle() } label: {
                         Text(torchOn ? "🔦 关灯" : "🔦 补光")
                             .font(.caption.weight(.bold))
                             .foregroundColor(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.white.opacity(0.18)))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .contentShape(Capsule())
+                            .liquidGlassCapsule(interactive: true, forceDark: true, tint: torchOn ? NovaTheme.amber.opacity(0.50) : Color.black.opacity(0.42))
                     }
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(Color(red: 0.031, green: 0.094, blue: 0.114).opacity(0.75))
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
 
                 Spacer()
 
@@ -88,14 +99,11 @@ public struct QrScannerView: View {
                             Text("⚡ 检测到剪贴板连接口令 · 一键连接")
                                 .font(.subheadline.weight(.bold))
                                 .foregroundColor(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 14)
-                                        .fill(Color(red: 0.051, green: 0.580, blue: 0.533).opacity(0.92))
-                                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(red: 0.369, green: 0.918, blue: 0.831), lineWidth: 1.2))
-                                )
+                                .frame(maxWidth: .infinity, minHeight: 46)
+                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .liquidGlassCard(cornerRadius: 16, interactive: true, forceDark: true, tint: Color(red: 0.051, green: 0.580, blue: 0.533).opacity(0.65))
                         }
+                        .buttonStyle(.plain)
                     }
                     Button {
                         manualLink = UIPasteboard.general.string ?? ""
@@ -104,13 +112,14 @@ public struct QrScannerView: View {
                         Text("📋 手动粘贴连接口令 / 链接")
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.16)))
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .liquidGlassCard(cornerRadius: 16, interactive: true, forceDark: true, tint: Color.black.opacity(0.48))
                     }
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 20)
-                .padding(.bottom, 26)
+                .padding(.bottom, 22)
             }
         }
         .onAppear {

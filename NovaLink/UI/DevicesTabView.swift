@@ -47,28 +47,36 @@ private struct DevicesTabContent: View {
                         EditorialHeaderView(eyebrow: "NOVALINK · ULTRALINK V7", title: "星驰工作台")
                         Spacer()
                         HStack(spacing: 10) {
-                            Button {
-                                withAnimation(.easeOut(duration: 0.42)) { refreshSpinAngle += 360 }
-                                showToast("正在扫描在线电脑...")
-                                Task { await store.scanLan() }
-                            } label: {
-                                Image(systemName: "macbook.and.iphone")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundColor(NovaTheme.textPrimary(dark: dark))
-                                    .rotationEffect(.degrees(refreshSpinAngle))
-                                    .frame(width: 40, height: 40)
-                                    .liquidGlassCard(cornerRadius: 20)
-                            }
-                            .buttonStyle(.plain)
+                            NovaGlassContainer(spacing: 10) {
+                                HStack(spacing: 10) {
+                                    Button {
+                                        withAnimation(.easeOut(duration: 0.42)) { refreshSpinAngle += 360 }
+                                        showToast("正在扫描在线电脑...")
+                                        Task { await store.scanLan() }
+                                    } label: {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.system(size: 15.5, weight: .semibold))
+                                            .foregroundColor(NovaTheme.textPrimary(dark: dark))
+                                            .rotationEffect(.degrees(refreshSpinAngle))
+                                            .frame(width: 40, height: 40)
+                                            .contentShape(Circle())
+                                            .liquidGlassCircle(interactive: true)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("刷新设备列表")
 
-                            Button { showQrScanner = true } label: {
-                                Image(systemName: "qrcode.viewfinder")
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundColor(NovaTheme.eyebrow(dark: dark))
-                                    .frame(width: 40, height: 40)
-                                    .liquidGlassCard(cornerRadius: 20)
+                                    Button { showQrScanner = true } label: {
+                                        Image(systemName: "qrcode.viewfinder")
+                                            .font(.system(size: 17, weight: .semibold))
+                                            .foregroundColor(NovaTheme.eyebrow(dark: dark))
+                                            .frame(width: 40, height: 40)
+                                            .contentShape(Circle())
+                                            .liquidGlassCircle(interactive: true)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("扫码配对")
+                                }
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 2)
@@ -178,8 +186,9 @@ private struct DevicesTabContent: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
-                .padding(.bottom, 104)
+                .novaTabScrollBottomPadding()
             }
+            .novaSoftScrollEdges()
             .refreshable {
                 await store.scanLan()
             }
@@ -192,8 +201,8 @@ private struct DevicesTabContent: View {
                         .foregroundColor(.white)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
-                        .background(Capsule().fill(Color.black.opacity(0.84)))
-                        .padding(.bottom, 92)
+                        .liquidGlassCapsule(forceDark: true, tint: Color.black.opacity(0.62))
+                        .padding(.bottom, 22)
                 }
                 .allowsHitTesting(false)
             }
@@ -265,6 +274,7 @@ private struct HeroWorkstationCard: View {
                         .frame(width: g.size.width, height: g.size.height)
                         .clipped()
                 }
+                .allowsHitTesting(false)
             }
 
             // Bottom Scrim + Top Pills
@@ -277,8 +287,8 @@ private struct HeroWorkstationCard: View {
                             .foregroundColor(.white)
                             .lineLimit(1)
                     }
-                    .padding(.leading, 10).padding(.trailing, 11).padding(.vertical, 4.5)
-                    .background(Capsule().fill(Color(red: 0.035, green: 0.051, blue: 0.086).opacity(0.72)).overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.8)))
+                    .padding(.leading, 10).padding(.trailing, 11).padding(.vertical, 5)
+                    .liquidGlassCapsule(forceDark: true, tint: Color.black.opacity(0.45), clearStyle: true)
 
                     Spacer()
 
@@ -286,9 +296,11 @@ private struct HeroWorkstationCard: View {
                         Text("详情 ⋮")
                             .font(.system(size: 10.8, weight: .bold))
                             .foregroundColor(.white)
-                            .padding(.horizontal, 10).padding(.vertical, 4.5)
-                            .background(Capsule().fill(Color(red: 0.035, green: 0.051, blue: 0.086).opacity(0.66)).overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.8)))
+                            .padding(.horizontal, 11).padding(.vertical, 5)
+                            .contentShape(Capsule())
+                            .liquidGlassCapsule(interactive: true, forceDark: true, tint: Color.black.opacity(0.38), clearStyle: true)
                     }
+                    .buttonStyle(.plain)
                 }
                 .padding(12)
 
@@ -326,7 +338,12 @@ private struct HeroWorkstationCard: View {
         }
         .frame(height: 220)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .liquidGlassCard(cornerRadius: 22)
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.9)
+                .allowsHitTesting(false)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onTapGesture(perform: onDetail)
     }
 }
@@ -360,6 +377,7 @@ private struct CompactWorkstationCard: View {
                         .scaledToFill()
                         .frame(width: 108, height: 68)
                         .clipped()
+                        .allowsHitTesting(false)
                 }
                 Circle()
                     .fill(isOnline ? NovaTheme.emerald : Color(red: 0.392, green: 0.455, blue: 0.545))
@@ -395,16 +413,19 @@ private struct CompactWorkstationCard: View {
 
             Button(action: onPrimary) {
                 Text(isOnline ? "连接" : "唤醒")
-                    .font(.system(size: 11.8, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundColor(isOnline ? .white : NovaTheme.textSecondary(dark: dark))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 6.5)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
                     .background(Capsule().fill(isOnline ? AnyShapeStyle(NovaTheme.primaryGradient) : AnyShapeStyle(NovaTheme.pillBg(dark: dark))))
+                    .contentShape(Capsule())
             }
+            .buttonStyle(.plain)
         }
         .padding(.leading, 10).padding(.trailing, 12).padding(.vertical, 10)
         .frame(height: 88)
         .liquidGlassCard(cornerRadius: 18)
+        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onTapGesture(perform: onDetail)
     }
 }
@@ -454,9 +475,11 @@ public struct DeviceDetailOverlayView: View {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(NovaTheme.textPrimary(dark: dark))
-                            .frame(width: 38, height: 38)
-                            .liquidGlassCard(cornerRadius: 19)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .liquidGlassCircle(interactive: true)
                     }
+                    .buttonStyle(.plain)
 
                     HStack(spacing: 5) {
                         Circle().fill(ep.isOnline ? NovaTheme.emerald : Color.gray).frame(width: 7, height: 7)
@@ -464,8 +487,8 @@ public struct DeviceDetailOverlayView: View {
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(ep.isOnline ? .white : NovaTheme.textSecondary(dark: dark))
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 4.5)
-                    .background(Capsule().fill(ep.isOnline ? Color(red: 0.078, green: 0.102, blue: 0.161) : NovaTheme.pillBg(dark: dark)))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .liquidGlassCapsule(forceDark: ep.isOnline, tint: ep.isOnline ? Color(red: 0.078, green: 0.102, blue: 0.161).opacity(0.68) : nil)
 
                     Text(ep.displayTitle)
                         .font(.system(size: 17.5, weight: .bold))
@@ -478,9 +501,11 @@ public struct DeviceDetailOverlayView: View {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundColor(NovaTheme.textPrimary(dark: dark))
-                            .frame(width: 38, height: 38)
-                            .liquidGlassCard(cornerRadius: 19)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .liquidGlassCircle(interactive: true)
                     }
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
@@ -496,6 +521,7 @@ public struct DeviceDetailOverlayView: View {
                                     Image(uiImage: img).resizable().scaledToFill()
                                         .frame(width: g.size.width, height: g.size.height).clipped()
                                 }
+                                .allowsHitTesting(false)
                             }
                             VStack {
                                 HStack {
@@ -504,8 +530,8 @@ public struct DeviceDetailOverlayView: View {
                                         Text("🖼 更换封面")
                                             .font(.system(size: 11, weight: .bold))
                                             .foregroundColor(.white)
-                                            .padding(.horizontal, 11).padding(.vertical, 5)
-                                            .background(Capsule().fill(Color(red: 0.035, green: 0.051, blue: 0.086).opacity(0.65)).overlay(Capsule().stroke(Color.white.opacity(0.27), lineWidth: 0.8)))
+                                            .padding(.horizontal, 12).padding(.vertical, 6)
+                                            .liquidGlassCapsule(interactive: true, forceDark: true, tint: Color.black.opacity(0.45), clearStyle: true)
                                     }
                                 }
                                 .padding(12)
@@ -516,17 +542,20 @@ public struct DeviceDetailOverlayView: View {
                                         .foregroundColor(.white)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 12)
-                                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(NovaTheme.primaryGradient).overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.32), lineWidth: 0.9)))
+                                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(NovaTheme.primaryGradient).overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.32), lineWidth: 0.9)))
                                 }
+                                .buttonStyle(.plain)
                                 .padding(.horizontal, 16).padding(.top, 26).padding(.bottom, 16)
                                 .background(
                                     LinearGradient(colors: [Color(red: 0.024, green: 0.031, blue: 0.055).opacity(0), Color(red: 0.027, green: 0.039, blue: 0.071).opacity(0.80), Color(red: 0.027, green: 0.039, blue: 0.071).opacity(0.95)], startPoint: .top, endPoint: .bottom)
+                                    .allowsHitTesting(false)
                                 )
                             }
                         }
                         .frame(height: 224)
                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .liquidGlassCard(cornerRadius: 22)
+                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.28), lineWidth: 0.9).allowsHitTesting(false))
+                        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .onTapGesture { store.connect(to: ep) }
 
                         // 2x2 Bento Quick-Action Grid
@@ -601,6 +630,7 @@ public struct DeviceDetailOverlayView: View {
                     .padding(.horizontal, 18)
                     .padding(.bottom, 32)
                 }
+                .novaSoftScrollEdges()
             }
 
             if let msg = toastMsg {
@@ -608,9 +638,10 @@ public struct DeviceDetailOverlayView: View {
                     Spacer()
                     Text(msg).font(.caption.bold()).foregroundColor(.white)
                         .padding(.horizontal, 16).padding(.vertical, 9)
-                        .background(Capsule().fill(Color.black.opacity(0.85)))
+                        .liquidGlassCapsule(forceDark: true, tint: Color.black.opacity(0.62))
                         .padding(.bottom, 24)
                 }
+                .allowsHitTesting(false)
             }
         }
         .task {
@@ -711,7 +742,8 @@ public struct DeviceDetailOverlayView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .liquidGlassCard(cornerRadius: 18)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .liquidGlassCard(cornerRadius: 18, interactive: true)
         }
         .buttonStyle(.plain)
     }

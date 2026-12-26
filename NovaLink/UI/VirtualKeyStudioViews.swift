@@ -82,8 +82,8 @@ public struct VirtualKeySchemeModalView: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 48)
-                .background(Color(red: 0.047, green: 0.055, blue: 0.078))
+                .padding(.vertical, 8)
+                .liquidGlassCard(cornerRadius: 0, isNavBar: true, forceDark: true)
 
                 // Tab + Search Row
                 HStack(spacing: 10) {
@@ -210,7 +210,7 @@ public struct VirtualKeySchemeModalView: View {
                 .foregroundColor(Color(white: 0.65))
                 .lineLimit(2)
 
-            HStack(spacing: 6) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 54), spacing: 6)], alignment: .leading, spacing: 6) {
                 Button {
                     let applied = scheme.official ? store.applyOfficialScheme(scheme) : scheme
                     store.activeSchemeId = applied.id
@@ -221,10 +221,11 @@ public struct VirtualKeySchemeModalView: View {
                     Text(isActive ? "已启用" : "应用")
                         .font(.caption2.weight(.bold))
                         .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, minHeight: 28)
                         .background(Capsule().fill(isActive ? AnyShapeStyle(Color(red: 0.06, green: 0.72, blue: 0.51)) : AnyShapeStyle(NovaTheme.primaryGradient)))
+                        .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
 
                 Button {
                     let applied = scheme.official ? store.applyOfficialScheme(scheme) : scheme
@@ -235,6 +236,7 @@ public struct VirtualKeySchemeModalView: View {
                 } label: {
                     smallActionChip("编辑")
                 }
+                .buttonStyle(.plain)
 
                 Button {
                     if let code = ShareCodeCodec.exportCode(for: scheme) {
@@ -244,6 +246,7 @@ public struct VirtualKeySchemeModalView: View {
                 } label: {
                     smallActionChip("分享码")
                 }
+                .buttonStyle(.plain)
 
                 Button {
                     _ = store.duplicateScheme(scheme)
@@ -251,6 +254,7 @@ public struct VirtualKeySchemeModalView: View {
                 } label: {
                     smallActionChip("复制")
                 }
+                .buttonStyle(.plain)
 
                 if tabIndex == 0 {
                     Button {
@@ -259,15 +263,19 @@ public struct VirtualKeySchemeModalView: View {
                     } label: {
                         smallActionChip("改名")
                     }
+                    .buttonStyle(.plain)
+
                     Button {
                         store.deleteScheme(id: scheme.id)
                     } label: {
                         Image(systemName: "trash")
                             .font(.caption2)
                             .foregroundColor(.red.opacity(0.9))
-                            .padding(5)
-                            .background(Circle().fill(Color.red.opacity(0.16)))
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                            .background(Capsule().fill(Color.red.opacity(0.16)))
+                            .contentShape(Capsule())
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -291,10 +299,12 @@ public struct VirtualKeySchemeModalView: View {
     private func smallActionChip(_ text: String) -> some View {
         Text(text)
             .font(.caption2.weight(.semibold))
-            .foregroundColor(Color(white: 0.85))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Capsule().fill(Color.white.opacity(0.10)))
+            .foregroundColor(Color(white: 0.88))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 28)
+            .background(Capsule().fill(Color.white.opacity(0.12)))
+            .contentShape(Capsule())
     }
 
     private func showToast(_ msg: String) {
@@ -347,43 +357,47 @@ public struct KeyPickerStudioSheet: View {
                 .padding(.top, 10)
 
                 if tab == 0 {
-                    HStack(alignment: .top, spacing: 10) {
-                        VStack(spacing: 5) {
-                            ForEach(0..<qwertyRows.count, id: \.self) { r in
-                                HStack(spacing: 4) {
-                                    ForEach(qwertyRows[r], id: \.1) { key in
-                                        Button {
-                                            addAndDismiss(ControlItem(type: VirtualControlType.key, label: key.0, action: key.1, xPct: 0.5, yPct: 0.5, widthDp: 50, heightDp: 44, round: key.0.count == 1))
-                                        } label: {
-                                            Text(key.0)
-                                                .font(.system(size: 11, weight: .bold))
-                                                .foregroundColor(.white)
-                                                .frame(maxWidth: .infinity)
-                                                .frame(height: 36)
-                                                .background(RoundedRectangle(cornerRadius: 7).fill(Color(red: 0.16, green: 0.20, blue: 0.28)))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(spacing: 5) {
+                                ForEach(0..<qwertyRows.count, id: \.self) { r in
+                                    HStack(spacing: 4) {
+                                        ForEach(qwertyRows[r], id: \.1) { key in
+                                            Button {
+                                                addAndDismiss(ControlItem(type: VirtualControlType.key, label: key.0, action: key.1, xPct: 0.5, yPct: 0.5, widthDp: 50, heightDp: 44, round: key.0.count == 1))
+                                            } label: {
+                                                Text(key.0)
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .foregroundColor(.white)
+                                                    .frame(minWidth: 32 * key.2, maxWidth: .infinity)
+                                                    .frame(height: 36)
+                                                    .background(RoundedRectangle(cornerRadius: 7).fill(Color(red: 0.16, green: 0.20, blue: 0.28)))
+                                            }
+                                            .buttonStyle(.plain)
                                         }
                                     }
                                 }
                             }
-                        }
+                            .frame(minWidth: 500)
 
-                        // Right Control / Numpad cluster
-                        VStack(spacing: 6) {
-                            Picker("", selection: $rightPadNumpad) {
-                                Text("控制键").tag(false)
-                                Text("数字键").tag(true)
-                            }
-                            .pickerStyle(.segmented)
+                            // Right Control / Numpad cluster
+                            VStack(spacing: 6) {
+                                Picker("", selection: $rightPadNumpad) {
+                                    Text("控制键").tag(false)
+                                    Text("数字键").tag(true)
+                                }
+                                .pickerStyle(.segmented)
 
-                            if !rightPadNumpad {
-                                gridButtons([("Prt","PRTSC"),("Scr","SCROLL"),("Pau","PAUSE"),("Ins","INS"),("Hom","HOME"),("PgU","PGUP"),("Del","DEL"),("End","END"),("PgD","PGDN"),("←","LEFT"),("↑","UP"),("→","RIGHT"),("",""),("↓","DOWN"),("","")], cols: 3)
-                            } else {
-                                gridButtons([("Num","NUMLOCK"),("/","NUM_DIV"),("*","NUM_MUL"),("7","NUM7"),("8","NUM8"),("9","NUM9"),("4","NUM4"),("5","NUM5"),("6","NUM6"),("1","NUM1"),("2","NUM2"),("3","NUM3"),("0","NUM0"),(".","NUM_DOT"),("+","NUM_ADD")], cols: 3)
+                                if !rightPadNumpad {
+                                    gridButtons([("Prt","PRTSC"),("Scr","SCROLL"),("Pau","PAUSE"),("Ins","INS"),("Hom","HOME"),("PgU","PGUP"),("Del","DEL"),("End","END"),("PgD","PGDN"),("←","LEFT"),("↑","UP"),("→","RIGHT"),("",""),("↓","DOWN"),("","")], cols: 3)
+                                } else {
+                                    gridButtons([("Num","NUMLOCK"),("/","NUM_DIV"),("*","NUM_MUL"),("7","NUM7"),("8","NUM8"),("9","NUM9"),("4","NUM4"),("5","NUM5"),("6","NUM6"),("1","NUM1"),("2","NUM2"),("3","NUM3"),("0","NUM0"),(".","NUM_DOT"),("+","NUM_ADD")], cols: 3)
+                                }
                             }
+                            .frame(width: 162)
                         }
-                        .frame(width: 170)
+                        .padding(.horizontal, 12)
                     }
-                    .padding(.horizontal, 12)
                 } else if tab == 1 {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
@@ -907,12 +921,12 @@ public struct ButtonPropertyInspectorView: View {
                     .padding(14)
                 }
             }
-            .frame(width: 348)
-            .background(Color(red: 0.086, green: 0.102, blue: 0.141).opacity(0.97))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+            .frame(maxWidth: 348)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .liquidGlassCard(cornerRadius: 20, isNavBar: true, forceDark: true)
             .padding(.vertical, 8)
             .padding(.trailing, 8)
         }
+        .zIndex(70)
     }
 }
