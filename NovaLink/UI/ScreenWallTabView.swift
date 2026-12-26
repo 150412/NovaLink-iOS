@@ -269,7 +269,8 @@ private struct ScreenWallTabContent: View {
         if store.wallPaused { return ("已暂停", NovaTheme.amber) }
         guard let f = feed else { return ("连接中...", NovaTheme.sky) }
         if f.isLive {
-            return ("LIVE \(max(1, f.fps))fps · \(f.resTag)", NovaTheme.emerald)
+            let route = f.routeHint == "P2P" ? " · P2P" : ""
+            return ("LIVE \(max(1, f.fps))fps · \(f.resTag)\(route)", NovaTheme.emerald)
         }
         if f.authRequired || f.forbidden {
             return (f.statusText, NovaTheme.crimson)
