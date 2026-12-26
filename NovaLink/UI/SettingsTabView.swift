@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 1:1 SwiftUI port of Android Tab 4 (偏好设置 · Studio Control Center):
-/// Brand Identity Banner (gold v2.1.259a badge + native WxH 120Hz), 2x2 Visual Bento Grid
+/// Brand Identity Banner (gold v2.2479.0081 badge + native WxH 120Hz), 2x2 Visual Bento Grid
 /// (默认画质 / 默认触控 / 界面缩放 / 外观主题), Language card, and 2 grouped Liquid Glass cards.
 public struct SettingsTabView: View {
     @EnvironmentObject private var store: AppStore

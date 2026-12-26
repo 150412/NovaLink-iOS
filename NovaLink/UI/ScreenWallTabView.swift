@@ -16,11 +16,16 @@ public struct ScreenWallTabView: View {
 }
 
 private struct ScreenWallTabContent: View {
+    private enum WallPickerKind {
+        case quality, fps
+    }
+
     @EnvironmentObject private var store: AppStore
     @ObservedObject var wallClient: ScreenWallStreamClient
     @Environment(\.colorScheme) private var scheme
 
     @State private var refreshSpin: Double = 0
+    @State private var expandedPicker: WallPickerKind? = nil
 
     var body: some View {
         let dark = (scheme == .dark)
@@ -131,20 +136,12 @@ private struct ScreenWallTabContent: View {
                 .liquidGlassCard(cornerRadius: 18, interactive: true)
                 .padding(.bottom, 10)
 
-                // Quality & FPS Dual Anchored Liquid Glass Menu Strip
-                NovaGlassContainer(spacing: 10) {
+                // Quality & FPS Dual Pill Strip (direct Button + inline Liquid Glass selector drawer — zero Menu/glass gesture conflicts!)
+                VStack(spacing: 8) {
                     HStack(spacing: 10) {
-                        Menu {
-                            ForEach(WallQualityMode.allCases) { q in
-                                Button {
-                                    store.wallQuality = q
-                                } label: {
-                                    if store.wallQuality == q {
-                                        Label(q.detailTitle, systemImage: "checkmark")
-                                    } else {
-                                        Text(q.detailTitle)
-                                    }
-                                }
+                        Button {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.84)) {
+                                expandedPicker = (expandedPicker == .quality) ? nil : .quality
                             }
                         } label: {
                             HStack(spacing: 7) {
@@ -158,7 +155,7 @@ private struct ScreenWallTabContent: View {
                                     .foregroundColor(NovaTheme.textSecondary(dark: dark))
                                     .lineLimit(1)
                                 Spacer(minLength: 2)
-                                Text("\(store.wallQuality.shortTitle) ▾")
+                                Text("\(store.wallQuality.shortTitle) \(expandedPicker == .quality ? "▴" : "▾")")
                                     .font(.system(size: 11.6, weight: .bold))
                                     .foregroundColor(NovaTheme.eyebrow(dark: dark))
                                     .lineLimit(1)
@@ -168,20 +165,17 @@ private struct ScreenWallTabContent: View {
                             .padding(.vertical, 9)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .liquidGlassCard(cornerRadius: 16, interactive: true)
+                            .liquidGlassCard(
+                                cornerRadius: 16,
+                                interactive: true,
+                                tint: expandedPicker == .quality ? NovaTheme.accent(dark: dark).opacity(0.24) : nil
+                            )
                         }
+                        .buttonStyle(.plain)
 
-                        Menu {
-                            ForEach([(5, "5 FPS · 极省电巡检"), (15, "15 FPS · 节能流畅"), (30, "30 FPS · 丝滑实时"), (60, "60 FPS · 电竞高刷")], id: \.0) { opt in
-                                Button {
-                                    store.wallFps = opt.0
-                                } label: {
-                                    if store.wallFps == opt.0 {
-                                        Label(opt.1, systemImage: "checkmark")
-                                    } else {
-                                        Text(opt.1)
-                                    }
-                                }
+                        Button {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.84)) {
+                                expandedPicker = (expandedPicker == .fps) ? nil : .fps
                             }
                         } label: {
                             HStack(spacing: 7) {
@@ -195,7 +189,7 @@ private struct ScreenWallTabContent: View {
                                     .foregroundColor(NovaTheme.textSecondary(dark: dark))
                                     .lineLimit(1)
                                 Spacer(minLength: 2)
-                                Text("\(store.wallFps) FPS ▾")
+                                Text("\(store.wallFps) FPS \(expandedPicker == .fps ? "▴" : "▾")")
                                     .font(.system(size: 11.6, weight: .bold))
                                     .foregroundColor(NovaTheme.eyebrow(dark: dark))
                                     .lineLimit(1)
@@ -205,8 +199,86 @@ private struct ScreenWallTabContent: View {
                             .padding(.vertical, 9)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .liquidGlassCard(cornerRadius: 16, interactive: true)
+                            .liquidGlassCard(
+                                cornerRadius: 16,
+                                interactive: true,
+                                tint: expandedPicker == .fps ? NovaTheme.cyan.opacity(0.24) : nil
+                            )
                         }
+                        .buttonStyle(.plain)
+                    }
+
+                    if expandedPicker == .quality {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                            ForEach(WallQualityMode.allCases) { q in
+                                let sel = (store.wallQuality == q)
+                                Button {
+                                    if store.hapticEnabled { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                                    store.wallQuality = q
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { expandedPicker = nil }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Text(q.shortTitle)
+                                            .font(.system(size: 12.2, weight: sel ? .bold : .semibold))
+                                            .foregroundColor(sel ? .white : NovaTheme.textPrimary(dark: dark))
+                                            .lineLimit(1)
+                                        Spacer(minLength: 2)
+                                        if sel {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.system(size: 13))
+                                                .foregroundColor(.white)
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .frame(maxWidth: .infinity, minHeight: 38)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(sel ? AnyShapeStyle(NovaTheme.primaryGradient) : AnyShapeStyle(NovaTheme.pillBg(dark: dark)))
+                                    )
+                                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(8)
+                        .liquidGlassCard(cornerRadius: 18, isSubCard: true)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    } else if expandedPicker == .fps {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                            ForEach([(5, "5 FPS · 极省电"), (15, "15 FPS · 节能"), (30, "30 FPS · 丝滑"), (60, "60 FPS · 高刷")], id: \.0) { opt in
+                                let sel = (store.wallFps == opt.0)
+                                Button {
+                                    if store.hapticEnabled { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                                    store.wallFps = opt.0
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { expandedPicker = nil }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Text(opt.1)
+                                            .font(.system(size: 12.0, weight: sel ? .bold : .semibold))
+                                            .foregroundColor(sel ? .white : NovaTheme.textPrimary(dark: dark))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.82)
+                                        Spacer(minLength: 2)
+                                        if sel {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.system(size: 13))
+                                                .foregroundColor(.white)
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .frame(maxWidth: .infinity, minHeight: 38)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(sel ? AnyShapeStyle(NovaTheme.primaryGradient) : AnyShapeStyle(NovaTheme.pillBg(dark: dark)))
+                                    )
+                                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(8)
+                        .liquidGlassCard(cornerRadius: 18, isSubCard: true)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
                 .padding(.bottom, 14)

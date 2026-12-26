@@ -693,10 +693,10 @@ private final class FeedWorker {
                 }
             }
 
-            let cappedFps = max(1, min(15, targetFps))
+            let cappedFps = max(1, min(30, targetFps))
             let minIntervalMs = Int(1000.0 / Double(cappedFps))
             let elapsed = Int(UltraLinkProtocol.nowEpochMs() - loopStart)
-            let waitMs = max(35, minIntervalMs - elapsed)
+            let waitMs = max(12, minIntervalMs - elapsed)
             sleepInterruptible(ms: waitMs)
         }
 
@@ -839,10 +839,10 @@ private final class FeedWorker {
                 }
             }
 
-            let cappedFps = max(1, min(10, targetFps))
+            let cappedFps = max(1, min(12, targetFps))
             let minIntervalMs = Int(1000.0 / Double(cappedFps))
             let elapsed = Int(UltraLinkProtocol.nowEpochMs() - loopStart)
-            let waitMs = max(60, minIntervalMs - elapsed)
+            let waitMs = max(50, minIntervalMs - elapsed)
             sleepInterruptible(ms: waitMs)
         }
 
@@ -1089,7 +1089,7 @@ private final class FeedWorker {
             lastFps = 1
         }
 
-        if now - lastUiEmitMs >= 16 {
+        if now - lastUiEmitMs >= 13 {
             lastUiEmitMs = now
             onUpdate(Update(
                 image: img,

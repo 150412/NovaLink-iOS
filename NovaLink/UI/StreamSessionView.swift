@@ -1765,18 +1765,38 @@ private final class FloatingMenuOrbOverlayView: UIView {
         let halfW = targetSize.width * 0.5
         let halfH = targetSize.height * 0.5
 
-        // Safe-area-aware physical-edge snapping: never clips under Dynamic Island, notch, or OLED corners!
-        let minTop = max(insets.top + 14, 22) + halfH
-        let maxBot = bounds.height - max(insets.bottom + 14, 22) - halfH
-        let targetX: CGFloat
-        if isDockedLeft {
-            let baseInset = insets.left > 0 ? (insets.left + 4) : (isCollapsedMode ? 2 : (isDimmedMode ? -5 : 4))
-            targetX = baseInset + halfW
-        } else {
-            let baseInset = insets.right > 0 ? (insets.right + 4) : (isCollapsedMode ? 2 : (isDimmedMode ? -5 : 4))
-            targetX = bounds.width - baseInset - halfW
+        // Snap TRUE flush to the physical left/right screen edge (iOS mirrors horizontal safeAreaInsets on BOTH sides in landscape!)
+        let edgeInset: CGFloat = isCollapsedMode ? 0 : (isDimmedMode ? -8 : 2)
+        let targetX: CGFloat = isDockedLeft ? (edgeInset + halfW) : (bounds.width - edgeInset - halfW)
+
+        let minTop = max(insets.top + 10, 18) + halfH
+        let maxBot = bounds.height - max(insets.bottom + 10, 18) - halfH
+        var targetY: CGFloat = max(minTop, min(max(minTop, maxBot), normY * bounds.height))
+
+        // Only dodge the Dynamic Island / notch vertical zone on the ONE side that actually has the camera cutout!
+        let orient = window?.windowScene?.interfaceOrientation ?? .unknown
+        let hasHorizontalCutout = (insets.left > 30 || insets.right > 30)
+        let isCutoutSide: Bool = {
+            guard hasHorizontalCutout else { return false }
+            if orient == .landscapeRight { return isDockedLeft }
+            if orient == .landscapeLeft { return !isDockedLeft }
+            return false
+        }()
+        if isCutoutSide {
+            let midY = bounds.height * 0.5
+            let islandHalfH: CGFloat = 72
+            if abs(targetY - midY) < (islandHalfH + halfH) {
+                let aboveY = midY - islandHalfH - halfH - 4
+                let belowY = midY + islandHalfH + halfH + 4
+                if targetY <= midY && aboveY >= minTop {
+                    targetY = aboveY
+                } else if belowY <= maxBot {
+                    targetY = belowY
+                } else if aboveY >= minTop {
+                    targetY = aboveY
+                }
+            }
         }
-        let targetY: CGFloat = max(minTop, min(max(minTop, maxBot), normY * bounds.height))
 
         let apply = {
             self.orbView.bounds = CGRect(origin: .zero, size: targetSize)

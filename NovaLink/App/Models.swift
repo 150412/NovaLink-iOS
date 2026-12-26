@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 public enum AppConstants {
-    public static let appVersion = "2.1.259a"
+    public static let appVersion = "2.2479.0081"
     public static let osName = "iOS"
     public static let defaultUdpPort: Int = 47996
     public static let defaultRelayPort: Int = 47997

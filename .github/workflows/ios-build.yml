@@ -56,15 +56,15 @@ jobs:
             build
           APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/NovaLink.app"
           test -d "$APP_PATH"
-          rm -rf build/Payload build/NovaLink-iOS-v2.1.259a.ipa
+          rm -rf build/Payload build/NovaLink-iOS-v2.2479.0081.ipa
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
-          (cd build && zip -qry NovaLink-iOS-v2.1.259a.ipa Payload)
-          ls -lh build/NovaLink-iOS-v2.1.259a.ipa
+          (cd build && zip -qry NovaLink-iOS-v2.2479.0081.ipa Payload)
+          ls -lh build/NovaLink-iOS-v2.2479.0081.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NovaLink-iOS-v2.1.259a-IPA
-          path: "**/build/NovaLink-iOS-v2.1.259a.ipa"
+          name: NovaLink-iOS-v2.2479.0081-IPA
+          path: "**/build/NovaLink-iOS-v2.2479.0081.ipa"
           retention-days: 30
