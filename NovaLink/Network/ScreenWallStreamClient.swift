@@ -767,8 +767,12 @@ private final class FeedWorker {
                 guard let pkt = sess.socket.receive(maxBytes: 2048, timeoutMs: 120) else { continue }
                 var data = pkt.data
                 if let room = sess.relayRoomHash {
-                    guard let inner = UltraLinkProtocol.unwrapRelayPacket(data, expectedRoom: room) else { continue }
-                    data = inner
+                    guard data.count >= 24,
+                          UltraLinkProtocol.readUInt32BE(data, at: 0) == UltraLinkProtocol.magicRelay,
+                          data[(data.startIndex + 4)..<(data.startIndex + 20)] == room.prefix(16) else { continue }
+                    data = Data(data[(data.startIndex + 20)...])
+                } else if data.count >= 24 && UltraLinkProtocol.readUInt32BE(data, at: 0) == UltraLinkProtocol.magicRelay {
+                    data = Data(data[(data.startIndex + 20)...])
                 }
                 guard data.count >= 8 else { continue }
                 let magic = UltraLinkProtocol.readUInt32BE(data, at: 0)
